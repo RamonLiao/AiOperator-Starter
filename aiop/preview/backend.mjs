@@ -31,16 +31,41 @@ function pipFailure(stderr) {
   );
 }
 
-// 回傳 <itemDir>/.venv 內的 python 路徑。venv 不存在才建；requirements 內容變了才重裝。
-export function ensureVenv(itemDir, { pathEnv = process.env.PATH } = {}) {
+// venv 的 python 還在不在：realpath 綁到 python3.13 版本目錄，brew 升級後舊目錄消失，
+// bin/python 變懸空 symlink、或 pyvenv.cfg 的 home 指到不存在的資料夾（找不到標準函式庫）。
+// 只檢查檔案，不執行 python（不可執行但存在的檔案照舊走原本的 spawn 錯誤路徑）。
+function venvHealthy(venv) {
+  if (!fs.existsSync(path.join(venv, 'bin', 'python'))) return false; // existsSync 跟隨 symlink，懸空＝false
+  try {
+    const cfg = fs.readFileSync(path.join(venv, 'pyvenv.cfg'), 'utf8');
+    const m = /^home\s*=\s*(.+?)\s*$/m.exec(cfg);
+    if (m && !fs.existsSync(m[1])) return false;
+  } catch (e) { /* 沒有 pyvenv.cfg（非 venv 模組建的）就只看 python 在不在 */ }
+  return true;
+}
+
+function createVenv(venv, pathEnv) {
+  const sys313 = findPython(pathEnv);
+  if (!sys313) throw new Error(PY_MISSING);
+  // 用實際路徑建 venv：python3.13 是 symlink（uv 等）時，venv 的 home 指到 symlink 所在資料夾會找不到標準函式庫
+  const r = spawnSync(fs.realpathSync(sys313), ['-m', 'venv', venv], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 300000 });
+  if (r.status !== 0) throw new Error('建立 .venv 失敗:\n' + (r.stderr || r.error || ''));
+}
+
+// 回傳 <itemDir>/.venv 內的 python 路徑。venv 不存在才建；venv 壞掉（python 不可執行）自動砍掉重建一次；requirements 內容變了才重裝。
+export function ensureVenv(itemDir, { pathEnv = process.env.PATH, log = console.log } = {}) {
   const venv = path.join(itemDir, '.venv');
   const py = path.join(venv, 'bin', 'python');
-  if (!fs.existsSync(py)) {
-    const sys313 = findPython(pathEnv);
-    if (!sys313) throw new Error(PY_MISSING);
-    // 用實際路徑建 venv：python3.13 是 symlink（uv 等）時，venv 的 home 指到 symlink 所在資料夾會找不到標準函式庫
-    const r = spawnSync(fs.realpathSync(sys313), ['-m', 'venv', venv], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 300000 });
-    if (r.status !== 0) throw new Error('建立 .venv 失敗:\n' + (r.stderr || r.error || ''));
+  let present = false;
+  try { fs.lstatSync(venv); present = true; } catch (e) { /* 不存在 */ }
+  if (present && !venvHealthy(venv)) {
+    log('偵測到 .venv 的 Python 已失效(可能是 Python 升級過),重建 .venv…');
+    fs.rmSync(venv, { recursive: true, force: true });
+    present = false;
+  }
+  if (!present) {
+    createVenv(venv, pathEnv);
+    if (!venvHealthy(venv)) throw new Error('重建 .venv 後 Python 仍無法執行:' + py + '。請刪除 .venv 資料夾並確認 python3.13 可正常使用。');
   }
   const lock = path.join(HERE, 'requirements.lock');
   const itemReq = path.join(itemDir, 'backend', 'requirements.txt');

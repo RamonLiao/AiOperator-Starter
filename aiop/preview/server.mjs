@@ -121,13 +121,18 @@ function fail(res) {
 
 // ---- 前端準備 ----
 
-export function copyInject(frontendDir) {
+export function copyInject(frontendDir, injectDir = INJECT_DIR) {
   const dest = path.join(frontendDir, '.aiop');
   fs.rmSync(dest, { recursive: true, force: true });
   fs.mkdirSync(dest, { recursive: true });
-  for (const f of fs.readdirSync(INJECT_DIR)) {
+  // 與平台建置同（install-host.sh：只取 inject/ 頂層一般檔、略過 *.test.mjs；子目錄一律略過）
+  for (const f of fs.readdirSync(injectDir)) {
     if (/\.test\.mjs$/.test(f)) continue;
-    fs.copyFileSync(path.join(INJECT_DIR, f), path.join(dest, f));
+    const src = path.join(injectDir, f);
+    let st;
+    try { st = fs.statSync(src); } catch (e) { continue; }
+    if (!st.isFile()) continue;
+    fs.copyFileSync(src, path.join(dest, f));
   }
   return dest;
 }

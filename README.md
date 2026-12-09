@@ -69,6 +69,12 @@ npm run preview -- my_first_tool
 
 資料夾名稱必須與 `manifest.yaml` 的 `name` 相同，否則 preview、dev、test、pack 都會直接報錯。
 
+## 交給 AI 開發
+
+`AGENTS.md` 是給 AI 開發工具（Claude Code、Cursor、Codex 等）讀的規則與步驟：做的順序、一定要守的規則、什麼時候停下來問，以及規範頁網址。在這個資料夾啟動 AI 開發工具後，第一句請它先讀 `AGENTS.md`。
+
+要給 AI 的提示詞（示範項目、自己的項目各一份）見開發者文件站的〈快速上手：交給 AI 做服務項目〉：https://testaierp.tw66.com.tw/documents/quickstart-ai.html
+
 ## dev 與 preview 的差別
 
 | 指令 | 用途 |

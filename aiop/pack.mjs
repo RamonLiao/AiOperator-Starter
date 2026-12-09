@@ -13,6 +13,8 @@ const REQUIRED = [
   'frontend/package-lock.json', 'docs/使用者說明.md',
 ];
 const EXCLUDED_DIRS = new Set(['node_modules', 'dist', '__pycache__']);
+// 與平台建置同值（平台建置的 ZIP_MAX_RATIO；檢查式 file_size / compress_size > 100 → bad_zip）
+const ZIP_MAX_RATIO = 100;
 const DOS_TIME = 0;
 const DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01
 
@@ -21,7 +23,7 @@ function excluded(name, isDir) {
   if (name.startsWith('.')) return true;
   if (name.toLowerCase() === 'env.local') return true;
   if (isDir) return EXCLUDED_DIRS.has(name);
-  return name.endsWith('.zip');
+  return name.toLowerCase().endsWith('.zip');
 }
 
 function collect(root) {
@@ -57,6 +59,10 @@ export function buildZip(entries) {
     if (data.length > 0) {
       const d = zlib.deflateRawSync(data, { level: 9 });
       if (d.length < data.length) { body = d; method = 8; }
+      if (data.length / body.length > ZIP_MAX_RATIO) {
+        throw new Error('壓縮比過高,平台會判定 zip 無效(bad_zip),未產出 zip:' + name +
+          '(原始 ' + data.length + ' 位元組 → 壓縮後 ' + body.length + ',壓縮比 ' + (data.length / body.length).toFixed(1) + ' > 上限 ' + ZIP_MAX_RATIO + ')。請縮小或移除這個檔案(例如大量重複內容的資料檔)。');
+      }
     }
     if (data.length > 0xfffffffe || offset > 0xfffffffe) throw new Error('檔案過大,不支援超過 4GB 的 zip:' + name);
     const common = Buffer.concat([
