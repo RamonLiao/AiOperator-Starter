@@ -1,0 +1,17 @@
+{
+  "name": "aioperator-starter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 營運官 項目開發新手包",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "node aiop/preview/cli.mjs dev",
+    "preview": "node aiop/preview/cli.mjs preview",
+    "new": "node aiop/new.mjs",
+    "test": "node aiop/preview/cli.mjs test",
+    "pack": "node aiop/pack.mjs",
+    "e2e": "playwright test"
+  },
+  "devDependencies": { "@playwright/test": "^1.64.0" }
+}

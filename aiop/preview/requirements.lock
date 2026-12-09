@@ -1,0 +1,15 @@
+# 本機預覽用的後端基底套件,版本與平台執行環境一致(fastapi、uvicorn 及其相依)。
+# 不帶 hash:本機與平台的平台標籤不同,有些套件(如 pydantic-core)的檔案 hash 不一樣。
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+fastapi==0.141.1
+h11==0.16.0
+idna==3.21
+pydantic==2.14.4
+pydantic-core==2.50.5
+starlette==1.10.0
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+uvicorn==0.53.0

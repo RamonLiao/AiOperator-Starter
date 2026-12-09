@@ -1,0 +1,96 @@
+// 外框訊息驗證：沙箱 iframe（廠商頁）與平台之間的安全邊界。
+// 瀏覽器與 Node 共用；只用 ES2020 語法，不依賴 Node 專屬模組。
+
+export const MAX_BODY = 10 * 1024 * 1024;
+export const MAX_INFLIGHT = 16;
+export const MSG_TYPES = ['fetch', 'resize'];
+export const RESPONSE_HEADERS = ['content-type', 'content-disposition'];
+
+export const VENDOR_PAGE_HEADERS = {
+  'Content-Security-Policy':
+    "sandbox allow-scripts allow-forms allow-downloads allow-popups; default-src 'self'; connect-src 'none'; frame-ancestors 'self'",
+  'Access-Control-Allow-Origin': '*',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+const ITEM_RE = /^[a-z][a-z0-9_]{2,63}$/;
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const ALLOWED_REQ_HEADERS = ['content-type', 'accept'];
+
+export function itemFromPath(pathname) {
+  if (typeof pathname !== 'string') return null;
+  const m = /^\/vendor-pages\/([^/]+)\/[^/]+(?:\/|$)/.exec(pathname);
+  if (!m) return null;
+  return ITEM_RE.test(m[1]) ? m[1] : null;
+}
+
+export function checkVendorPath(path, item) {
+  if (typeof path !== 'string' || typeof item !== 'string' || !ITEM_RE.test(item)) {
+    return { ok: false, reason: 'bad_path' };
+  }
+  if (path[0] !== '/') return { ok: false, reason: 'not_absolute' };
+  if (path.includes('#')) return { ok: false, reason: 'fragment' };
+  if (path.includes('\\')) return { ok: false, reason: 'backslash' };
+  if (/[\u0000- \u007f]/.test(path)) return { ok: false, reason: 'control_char' };
+  const q = path.indexOf('?');
+  const pathOnly = q === -1 ? path : path.slice(0, q);
+  // 編碼檢查只限 path；query 內的 %2F 等屬正常用法
+  if (/%2e|%2f|%5c/i.test(pathOnly)) return { ok: false, reason: 'encoded_path_char' };
+  const prefix = '/v1/vendor/' + item + '/';
+  if (!pathOnly.startsWith(prefix)) return { ok: false, reason: 'outside_vendor_prefix' };
+  const segs = pathOnly.slice(prefix.length).split('/');
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    if (s === '.' || s === '..') return { ok: false, reason: 'dot_segment' };
+    if (s === '' && i !== segs.length - 1) return { ok: false, reason: 'empty_segment' };
+  }
+  return { ok: true, path };
+}
+
+function bodyBytes(body) {
+  if (body === null || body === undefined) return 0;
+  if (typeof body === 'string') return new TextEncoder().encode(body).length;
+  if (body instanceof ArrayBuffer) return body.byteLength;
+  return -1;
+}
+
+export function validateMessage(data, item) {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+    return { ok: false, reason: 'not_object' };
+  }
+  if (data.aiop !== 1) return { ok: false, reason: 'bad_version' };
+  if (!MSG_TYPES.includes(data.type)) return { ok: false, reason: 'bad_type' };
+
+  if (data.type === 'resize') {
+    const h = data.height;
+    if (typeof h !== 'number' || !Number.isFinite(h) || h < 0 || h > 100000) {
+      return { ok: false, reason: 'bad_height' };
+    }
+    return { ok: true, msg: { aiop: 1, type: 'resize', height: h } };
+  }
+
+  // fetch
+  if (typeof data.id !== 'string' || data.id.length === 0 || data.id.length > 64) {
+    return { ok: false, reason: 'bad_id' };
+  }
+  if (!METHODS.includes(data.method)) return { ok: false, reason: 'bad_method' };
+  const p = checkVendorPath(data.path, item);
+  if (!p.ok) return { ok: false, reason: p.reason };
+
+  const headers = {};
+  if (data.headers !== null && typeof data.headers === 'object' && !Array.isArray(data.headers)) {
+    for (const k of Object.keys(data.headers)) {
+      const lk = k.toLowerCase();
+      if (ALLOWED_REQ_HEADERS.includes(lk) && typeof data.headers[k] === 'string') {
+        headers[lk] = data.headers[k];
+      }
+    }
+  }
+
+  const body = data.body === undefined ? null : data.body;
+  const n = bodyBytes(body);
+  if (n < 0) return { ok: false, reason: 'bad_body' };
+  if (n > MAX_BODY) return { ok: false, reason: 'body_too_large' };
+
+  return { ok: true, msg: { aiop: 1, type: 'fetch', id: data.id, method: data.method, path: p.path, headers, body } };
+}

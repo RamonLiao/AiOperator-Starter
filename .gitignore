@@ -1,0 +1,13 @@
+node_modules/
+.venv/
+.aiop/
+.aiop-data/
+dist/
+[Ee][Nn][Vv].[Ll][Oo][Cc][Aa][Ll]
+.env
+.env.*
+*.zip
+__pycache__/
+.DS_Store
+test-results/
+playwright-report/

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>AI 營運官 本機預覽</title>
+<style>
+  body { margin: 0; font-family: system-ui, "Noto Sans TC", sans-serif; background: #f5f6f8; color: #1f2937; }
+  #devbanner { background: #fde68a; color: #78350f; padding: 8px 16px; font-size: 14px; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 12px 24px; background: #fff; border-bottom: 1px solid #e5e7eb; }
+  h1 { margin: 0; font-size: 18px; }
+  #points { font-size: 14px; color: #6b7280; }
+  #lock { margin-left: auto; padding: 4px 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+  main { max-width: 1100px; margin: 16px auto; padding: 0 24px; }
+  iframe { width: 100%; height: 600px; border: 0; background: #fff; display: block; }
+</style>
+</head>
+<body>
+<div id="devbanner" hidden>開發模式：限制較平台寬鬆，上傳前請跑 npm run preview。畫面空白時，請看終端機的錯誤訊息（例如語法錯誤）</div>
+<header>
+  <h1 id="title"></h1>
+  <span id="points"></span>
+  <button id="lock" type="button">鎖定狀態：關</button>
+</header>
+<main>
+  <iframe id="vendor" sandbox="allow-scripts allow-forms allow-downloads allow-popups" title="項目頁面"></iframe>
+</main>
+<script type="application/json" id="aiop-cfg">__AIOP_CFG__</script>
+<script type="module" src="/_aiop/frame.js"></script>
+</body>
+</html>

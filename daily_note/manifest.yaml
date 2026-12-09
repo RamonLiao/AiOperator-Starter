@@ -1,0 +1,12 @@
+name: daily_note
+version: 1.0.0
+display_name: 每日工作記事
+domain: 辦公與行政
+subdomain: 會議與資料整理
+short_desc: 記下每天的工作重點，一鍵整理成條列摘要
+pain: 工作紀錄散在各處，週報要回頭翻一整週的訊息
+vendor: example-studio
+contact: dev@example.com
+shell: "1"
+network:
+  allow: [api.openai.com]

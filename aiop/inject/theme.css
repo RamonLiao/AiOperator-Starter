@@ -1,0 +1,500 @@
+/* AI 營運官 — 廠商頁主題（自平台 styles.css 複製：@theme inline、:root／.dark 變數、@layer base、keyframes；
+   不含 @layer utilities 與 tw-animate-css）。只掃描項目的原始碼，排除 node_modules 與 .aiop。 */
+@import "tailwindcss" source(none);
+@source "../";
+@source not "../node_modules";
+@source not "../dist";
+@source not "../.aiop";
+
+@custom-variant dark (&:is(.dark *));
+@theme inline {
+  /* ---- 字體 ------------------------------------------------------------
+     Inter 沒有中日韓字符,CJK 會自動落到 Noto Sans TC;
+     系統字型(PingFang TC / 微軟正黑體)當作離線備援。 */
+  --font-sans:
+    "Inter", "Noto Sans TC", ui-sans-serif, system-ui, -apple-system, "PingFang TC",
+    "Microsoft JhengHei", "Heiti TC", sans-serif;
+  --font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Noto Sans TC",
+    monospace;
+
+  /* ---- 圓角 ---- */
+  --radius-sm: calc(var(--radius) - 5px);
+  --radius-md: calc(var(--radius) - 3px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 9px);
+  --radius-3xl: calc(var(--radius) + 15px);
+  --radius-4xl: calc(var(--radius) + 21px);
+
+  /* ---- 語意色 ---- */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-warm: var(--warm);
+  --color-warm-foreground: var(--warm-foreground);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-track: var(--chart-track);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* ---- 陰影階梯 ------------------------------------------------------
+     取代散落各處的 shadow-[0_0_60px_-30px_...] 霓虹光暈。
+     色相帶一點主色藍,陰影才不會是死灰色。 */
+  --shadow-xs: 0 1px 2px -1px var(--shadow-tint-weak);
+  --shadow-soft: 0 1px 2px -1px var(--shadow-tint-weak), 0 4px 12px -6px var(--shadow-tint);
+  --shadow-card: 0 1px 3px -1px var(--shadow-tint-weak), 0 8px 24px -12px var(--shadow-tint);
+  --shadow-lift: 0 2px 6px -2px var(--shadow-tint-weak), 0 16px 36px -16px var(--shadow-tint);
+  --shadow-float: 0 4px 10px -3px var(--shadow-tint-weak), 0 28px 60px -24px var(--shadow-tint);
+  --shadow-glow: 0 6px 20px -8px var(--glow-tint);
+  --shadow-glow-lg: 0 10px 34px -10px var(--glow-tint);
+
+  /* ---- 動態 ---- */
+  --animate-fade-up: fade-up 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-fade-in: fade-in 0.32s ease-out both;
+  --animate-pop-in: pop-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  --animate-slide-down: slide-down 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-shimmer: shimmer 1.8s ease-in-out infinite;
+  --animate-breathe: breathe 3.2s ease-in-out infinite;
+  --animate-dot: dot-bounce 1.2s ease-in-out infinite;
+  --animate-pane-in: pane-in 200ms ease-out both;
+}
+
+:root {
+  --radius: 0.875rem;
+  /* 讓瀏覽器原生元件(捲軸、自動填入、下拉)跟著主題走 */
+  color-scheme: light;
+
+  /* 動態 token:同一組 duration/easing 貫穿整個 app(motion-consistency) */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast: 130ms;
+
+  /* 版面尺寸 */
+  --w-table: 76rem;
+  --w-wide: 88rem;
+  --header-h: 4rem;
+  /* 側邊窗格寬度 */
+  --pane-w: min(70vw, 30rem);
+  --dur-base: 210ms;
+  --dur-slow: 340ms;
+
+  /* ---------- 亮色:明亮、乾淨、可信賴 ---------- */
+  --background: oklch(0.985 0.004 250);
+  --foreground: oklch(0.245 0.032 262);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.245 0.032 262);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.245 0.032 262);
+
+  /* 主色靛藍:白字對比 5.2:1(AA 通過) */
+  --primary: oklch(0.525 0.168 258);
+  --primary-foreground: oklch(0.995 0 0);
+
+  --secondary: oklch(0.958 0.011 254);
+  --secondary-foreground: oklch(0.3 0.038 262);
+  --muted: oklch(0.964 0.007 254);
+  --muted-foreground: oklch(0.485 0.028 258); /* 白底 7.4:1 */
+  --accent: oklch(0.945 0.021 256);
+  --accent-foreground: oklch(0.3 0.038 262);
+
+  /* 溫暖琥珀:品牌既有的橘色,用在強調與次要 CTA。
+     壓到 0.565 是為了讓白字達到 4.8:1 —— 原本 #E2701C 配白字只有 3:1。 */
+  --warm: oklch(0.565 0.155 47);
+  --warm-foreground: oklch(0.995 0 0);
+  /* 警告「文字」專用:實心底色的 --warm 拿來當文字色在白底只有 3.4:1 */
+  --warning: oklch(0.505 0.125 62);
+
+  --success: oklch(0.55 0.135 158);
+  --success-foreground: oklch(0.995 0 0);
+  --destructive: oklch(0.565 0.216 26);
+  --destructive-foreground: oklch(0.995 0 0);
+
+  --border: oklch(0.913 0.009 254);
+  --input: oklch(0.9 0.011 254);
+  --ring: oklch(0.525 0.168 258);
+
+  --chart-1: oklch(0.525 0.168 258);
+  --chart-2: oklch(0.6 0.132 196);
+  --chart-3: oklch(0.545 0.185 292);
+  --chart-4: oklch(0.66 0.152 54);
+  --chart-5: oklch(0.6 0.16 340);
+  /* 橫條圖底軌 */
+  --chart-track: oklch(0.955 0.012 256);
+  /* 品牌漸層專用色:獨立於 --chart-3,避免圖表暗色調校動到品牌 CTA/logo */
+  --brand-accent: oklch(0.545 0.185 292);
+
+  --sidebar: oklch(0.985 0.004 250);
+  --sidebar-foreground: oklch(0.245 0.032 262);
+  --sidebar-primary: oklch(0.525 0.168 258);
+  --sidebar-primary-foreground: oklch(0.995 0 0);
+  --sidebar-accent: oklch(0.945 0.021 256);
+  --sidebar-accent-foreground: oklch(0.3 0.038 262);
+  --sidebar-border: oklch(0.913 0.009 254);
+  --sidebar-ring: oklch(0.525 0.168 258);
+
+  /* 陰影色調 —— 灰陰影會讓亮色介面看起來髒,帶一點主色藍才乾淨 */
+  --shadow-tint: oklch(0.35 0.09 262 / 0.16);
+  --shadow-tint-weak: oklch(0.35 0.09 262 / 0.08);
+  --glow-tint: oklch(0.525 0.168 258 / 0.45);
+
+  /* 背景氛圍層 */
+  --ambient-grid: oklch(0.525 0.168 258 / 0.09);
+  --ambient-a: oklch(0.525 0.168 258 / 0.13);
+  --ambient-b: oklch(0.545 0.185 292 / 0.1);
+  --ambient-c: oklch(0.66 0.152 54 / 0.07);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* ---------- 暗色:深邃但不刺眼 ----------
+     重點修正:原本暗色的 --primary 是近白色,整個品牌藍在暗色模式下會消失。
+     這裡讓主色在兩個模式維持同一個色相,只調亮度。 */
+  --background: oklch(0.175 0.021 264);
+  --foreground: oklch(0.965 0.005 250);
+  --card: oklch(0.218 0.024 264);
+  --card-foreground: oklch(0.965 0.005 250);
+  --popover: oklch(0.228 0.025 264);
+  --popover-foreground: oklch(0.965 0.005 250);
+
+  /* 暗色一律走「亮底 + 深字」:當文字色時對卡片 6.0:1,當按鈕底配深字 6.4:1,
+     兩種用法都過 AA。維持與亮色相同的色相,品牌感不會在暗色模式走味。 */
+  --primary: oklch(0.68 0.16 258);
+  --primary-foreground: oklch(0.19 0.03 262);
+
+  --secondary: oklch(0.278 0.028 262);
+  --secondary-foreground: oklch(0.965 0.005 250);
+  --muted: oklch(0.272 0.026 262);
+  --muted-foreground: oklch(0.735 0.028 258); /* 卡片底 6.9:1 */
+  --accent: oklch(0.298 0.034 262);
+  --accent-foreground: oklch(0.965 0.005 250);
+
+  --warm: oklch(0.735 0.145 62);
+  --warm-foreground: oklch(0.18 0.03 60);
+  --warning: oklch(0.805 0.13 72);
+
+  --success: oklch(0.7 0.145 160);
+  --success-foreground: oklch(0.17 0.03 160);
+  --destructive: oklch(0.655 0.195 25);
+  --destructive-foreground: oklch(0.995 0 0);
+
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: oklch(0.66 0.155 258);
+
+  /* 圖表數列:亮度壓在暗底可讀範圍 */
+  --chart-1: oklch(0.64 0.16 258);
+  --chart-2: oklch(0.66 0.13 194);
+  --chart-3: oklch(0.64 0.17 294);
+  --chart-4: oklch(0.755 0.145 62);
+  --chart-5: oklch(0.7 0.16 340);
+  --chart-track: oklch(0.26 0.024 264);
+  /* 品牌漸層專用色:= 舊 --chart-3 暗色值,維持漸層像素不變 */
+  --brand-accent: oklch(0.685 0.175 294);
+
+  --sidebar: oklch(0.218 0.024 264);
+  --sidebar-foreground: oklch(0.965 0.005 250);
+  --sidebar-primary: oklch(0.68 0.16 258);
+  --sidebar-primary-foreground: oklch(0.19 0.03 262);
+  --sidebar-accent: oklch(0.298 0.034 262);
+  --sidebar-accent-foreground: oklch(0.965 0.005 250);
+  --sidebar-border: oklch(1 0 0 / 12%);
+  --sidebar-ring: oklch(0.66 0.155 258);
+
+  --shadow-tint: oklch(0.06 0.02 264 / 0.55);
+  --shadow-tint-weak: oklch(0.06 0.02 264 / 0.35);
+  --glow-tint: oklch(0.68 0.16 258 / 0.45);
+
+  --ambient-grid: oklch(0.7 0.14 258 / 0.07);
+  --ambient-a: oklch(0.68 0.16 258 / 0.14);
+  --ambient-b: oklch(0.62 0.18 294 / 0.12);
+  --ambient-c: oklch(0.7 0.14 62 / 0.07);
+}
+
+/* ===========================================================================
+ * Base
+ * ======================================================================== */
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    /* sticky header 蓋住鍵盤焦點 → WCAG 2.2 Focus Not Obscured。
+       捲動時預留 header 高度,錨點與焦點才不會滑到 header 底下。 */
+    scroll-padding-top: 6rem;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    /* 中文沒有字間空白,行距要比英文鬆才不會糊成一片 */
+    line-height: 1.75;
+    letter-spacing: 0.006em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings:
+      "cv11" 1,
+      "ss01" 1;
+    /* 中英數混排時,自動在中西文之間補上視覺空隙 */
+    text-spacing-trim: space-first;
+  }
+
+  /* 標題:西文收緊、中文維持自然字距。tracking-tight 會把中文擠在一起,
+     所以標題層級一律在這裡統一設定,元件不再各自調。 */
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.005em;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* 網址、ID、使用者貼進來的長字串要能斷行,否則會撐爆卡片 */
+  a,
+  code,
+  .break-anywhere {
+    overflow-wrap: anywhere;
+  }
+
+  /* 全域鍵盤焦點環:元件不必各自處理,也不會有人 outline-none 之後忘了補 */
+  :where(a, button, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-md);
+  }
+
+  /* 全域按壓回饋 —— 用 :where() 讓特異性為 0,任何 Tailwind utility 都蓋得過。
+     這樣就不必在四十幾顆按鈕上各自寫一次 transition / active:scale。
+     只用 transform + opacity/color,不動 width/height,不會觸發 reflow。 */
+  :where(button, [role="button"], a[href], summary) {
+    transition:
+      transform var(--dur-fast) var(--ease-out),
+      background-color var(--dur-base) var(--ease-out),
+      border-color var(--dur-base) var(--ease-out),
+      color var(--dur-base) var(--ease-out),
+      box-shadow var(--dur-base) var(--ease-out),
+      opacity var(--dur-base) var(--ease-out);
+  }
+
+  /* 離開比進入快(exit-faster-than-enter),放開時才覺得跟手 */
+  :where(button, [role="button"]):active:not(:disabled) {
+    transform: scale(0.975);
+    transition-duration: 60ms;
+  }
+
+  /* 停用狀態:降透明度 + 不可點,語意由 disabled 屬性本身提供 */
+  :where(button, [role="button"], input, textarea, select):disabled {
+    opacity: 0.45;
+  }
+
+  /* 輸入框在手機要 >=44px 高,並且 16px 字級才不會被 iOS 自動放大 */
+  :where(input, textarea, select) {
+    font-family: inherit;
+    transition:
+      border-color var(--dur-base) var(--ease-out),
+      box-shadow var(--dur-base) var(--ease-out),
+      background-color var(--dur-base) var(--ease-out);
+  }
+
+  /* 滑鼠點得下去的就要有手指游標 */
+  :where(button, [role="button"], a[href], summary, label[for]):not(:disabled) {
+    cursor: pointer;
+  }
+
+  :where(button, [role="button"]):disabled {
+    cursor: not-allowed;
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 24%, transparent);
+    color: var(--foreground);
+  }
+
+  /* 數字欄位用等寬數字,金額/點數跳動時版面不會左右晃 */
+  .font-mono,
+  [class*="tabular"] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 捲軸:預設的粗灰捲軸在淺色卡片上很突兀 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in oklch, var(--muted-foreground) 28%, transparent);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklch, var(--muted-foreground) 48%, transparent);
+    background-clip: content-box;
+  }
+
+  /* 原生表單元件的主題兜底 */
+  :root input[type="checkbox"],
+  :root input[type="radio"],
+  :root input[type="range"],
+  :root progress {
+    accent-color: var(--primary);
+  }
+  :root summary::marker,
+  :root summary::-webkit-details-marker {
+    color: var(--muted-foreground);
+  }
+  :root input[type="file"]::file-selector-button {
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    padding: 0.25rem 0.75rem;
+    margin-inline-end: 0.75rem;
+    cursor: pointer;
+  }
+}
+
+/* ===========================================================================
+ * Keyframes
+ * ======================================================================== */
+
+/* AI 微調窗格進場(只做進場,不做退場;reduced motion 走下方全域規則) */
+@keyframes pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes slide-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shimmer {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes dot-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /summary 回應",
+  "type": "object",
+  "required": ["summary"],
+  "additionalProperties": false,
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "條列摘要，每點一行",
+      "examples": ["- 完成報價單\n- 與客戶確認交期"]
+    }
+  }
+}

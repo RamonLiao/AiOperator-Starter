@@ -1,0 +1,6 @@
+prefix: /v1/vendor/daily_note
+endpoints:
+  - { method: GET,  path: /notes,   kind: read }
+  - { method: GET,  path: /note,    kind: read }
+  - { method: PUT,  path: /note,    kind: write }
+  - { method: POST, path: /summary, kind: paid, est_usd: 0.01 }

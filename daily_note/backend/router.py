@@ -1,0 +1,112 @@
+"""每日工作記事：四支 API。身分標頭只用來記 log，資料範圍由 KV token 決定。"""
+import logging
+import re
+
+from fastapi import APIRouter, HTTPException, Request
+
+from .kv import KV, KVError
+from .summary import summarize
+
+log = logging.getLogger("daily_note")
+router = APIRouter()
+
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+PREFIX = "note:"
+
+# KV 錯誤碼 → (HTTP 狀態, 給使用者看的原因與下一步)
+KV_ERRORS = {
+    "bad_key": (400, "日期格式不正確，無法儲存。請改用 YYYY-MM-DD，例如 2026-12-06。"),
+    "bad_json": (400, "這份內容的格式無法儲存。請重新整理頁面後再儲存一次。"),
+    "invalid_token": (401, "登入狀態已過期。請重新整理頁面後再操作一次。"),
+    "too_many_keys": (409, "記事的天數已達儲存上限，無法新增日期。請改寫既有日期的內容，或聯絡管理員處理。"),
+    "value_too_large": (413, "這天的內容太長，無法儲存。請刪減內容後再儲存。"),
+    "platform_error": (503, "儲存服務暫時無法使用。請稍後再試。"),
+}
+
+
+def _kv_http_error(exc: KVError) -> HTTPException:
+    status, detail = KV_ERRORS.get(
+        exc.code, (502, "儲存服務回應異常。請稍後再試，持續發生請聯絡管理員。")
+    )
+    return HTTPException(status, detail)
+
+
+def _log_identity(request: Request, action: str) -> None:
+    log.info(
+        "%s mid=%s staffid=%s request_id=%s",
+        action,
+        request.headers.get("X-Aip-Mid"),
+        request.headers.get("X-Aip-Staffid"),
+        request.headers.get("X-Aip-Request-Id"),
+    )
+
+
+async def _json_body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "送出的內容格式不正確。請重新整理頁面後再試一次。")
+    return body
+
+
+def _check_day(day) -> str:
+    if not isinstance(day, str) or not DAY_RE.match(day):
+        raise HTTPException(400, "日期格式不正確。請改用 YYYY-MM-DD，例如 2026-12-06。")
+    return day
+
+
+@router.get("/notes")
+async def list_notes(request: Request):
+    _log_identity(request, "list_notes")
+    try:
+        keys = await KV(request).keys(PREFIX)
+    except KVError as exc:
+        raise _kv_http_error(exc) from None
+    return {"days": [k[len(PREFIX):] for k in keys]}
+
+
+@router.get("/note")
+async def get_note(request: Request, day: str | None = None):
+    _log_identity(request, "get_note")
+    day = _check_day(day)
+    try:
+        text = await KV(request).get(PREFIX + day)
+    except KVError as exc:
+        raise _kv_http_error(exc) from None
+    return {"text": text if isinstance(text, str) else ""}
+
+
+@router.put("/note")
+async def save_note(request: Request):
+    _log_identity(request, "save_note")
+    body = await _json_body(request)
+    day = _check_day(body.get("day"))
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(400, "內容是空的。請先寫下今天的重點再儲存。")
+    try:
+        await KV(request).put(PREFIX + day, text)
+    except KVError as exc:
+        raise _kv_http_error(exc) from None
+    return {"ok": True}
+
+
+@router.post("/summary")
+async def make_summary(request: Request):
+    _log_identity(request, "make_summary")
+    body = await _json_body(request)
+    day = _check_day(body.get("day"))
+    try:
+        text = await KV(request).get(PREFIX + day)
+    except KVError as exc:
+        raise _kv_http_error(exc) from None
+    if not isinstance(text, str) or not text:
+        raise HTTPException(404, "這一天還沒有記事。請先在步驟一儲存內容，再整理摘要。")
+    try:
+        summary = await summarize(text)
+    except Exception as exc:  # 例外文字只進 log，不回給使用者
+        log.error("summarize failed: %s", type(exc).__name__)
+        raise HTTPException(502, "摘要服務暫時無法使用，這次不會扣點。請稍後再試。") from None
+    return {"summary": summary}
