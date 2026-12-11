@@ -1,0 +1,7 @@
+prefix: /v1/vendor/drive_folders
+endpoints:
+  - { method: POST, path: /folders, kind: write, conn: gdrive }
+  - { method: GET,  path: /folders, kind: read,  conn: gdrive }
+# drive.file：以授權的應用程式（AI 營運官平台）為單位，只能存取透過 AI 營運官建立、或使用者選給它的檔案，碰不到雲端硬碟裡其他既有檔案
+# （清單只列「本項目建立時加上標記的資料夾」，靠的是 appProperties 標記）
+google_scopes: [drive.file]

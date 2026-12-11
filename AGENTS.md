@@ -2,7 +2,7 @@
 
 這份檔案給在這個資料夾工作的 AI 開發工具（Claude Code、Cursor、Codex 等）讀。人類開發者請看 `README.md`。
 
-這個 repo 是「AI 營運官」服務項目（部署在平台）的開發新手包：`aiop/` 是平台的本機預覽與打包工具，`daily_note/` 是範例項目。你的工作是在這裡做出一個新的服務項目，本機預覽與測試都過，最後打成上傳用的 zip。
+這個 repo 是「AI 營運官」服務項目（部署在平台）的開發新手包：`aiop/` 是平台的本機預覽與打包工具，`daily_note/` 與 `drive_folders/` 是範例項目。你的工作是在這裡做出一個新的服務項目，本機預覽與測試都過，最後打成上傳用的 zip。
 
 ## 開工前
 
@@ -29,7 +29,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 每一步做完，告訴使用者結果再做下一步。
 
 1. `npm run new -- <代號>`。
-2. `manifest.yaml`：`display_name`、`domain`／`subdomain`（值只能從〈平台能力與項目分類〉選）、`short_desc`（40 字內）、`pain`（50 字內）、`vendor`、`contact`。要連 LLM 等外部網域，列在 `network.allow`。
+2. `manifest.yaml`：`display_name`、`domain`／`subdomain`（值只能從〈平台能力與項目分類〉選）、`short_desc`（40 字內）、`pain`（50 字內）、`vendor`、`contact`。要連開發商自己的外部服務，網域列在 `network.allow`；LLM、搜尋、地點、抓網頁、OCR 走平台能力（見下方硬規則），不要列它們的上游網域。
 3. `ops.yaml`：每支 API 一行，`kind` 是 `read`／`write`／`paid`（會產生費用的，例如呼叫 LLM，填 `paid` 並附 `est_usd`）。
 4. `schemas/request.json`、`schemas/response.json`。
 5. `backend/`：`router.py` 匯出 `router = APIRouter()`，業務邏輯放其他檔；`requirements.txt`。
@@ -40,6 +40,36 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 10. 對照〈封包與掃描〉步驟 3 的掃描項目逐項自查，列出結果。
 11. `npm run pack -- <代號>`，列出 zip 裡的檔案。
 
+## 硬規則：平台能力與金鑰
+
+預設照這段做。使用者要你自帶金鑰直連，先照「什麼時候停下來問」問清楚，不要自己決定。
+
+1. 需要 LLM、搜尋、地點、抓網頁、OCR，一律打 `${AIP_CALLBACK_URL}/cap/<kind>`（`kind`＝`llm`／`search`／`places`／`fetch`／`ocr`），帶這次請求的 `X-Aip-Callback-Token`。欄位、上限、錯誤碼以 `aiop/capabilities.json` 為準，寫法照 `daily_note/backend/` 的 cap 呼叫。不要直接呼叫 OpenAI、Brave、Google Places 等上游，也不要把它們列進 `network.allow`。
+2. 不自帶平台金鑰：`OPENAI_API_KEY`、`BRAVE_SEARCH_API_KEY`、`GOOGLE_PLACES_API_KEY` 這類名稱不得出現在程式、測試、`env.example`、`env.local`。`env.example` 只放開發商自己的服務金鑰（例如自家 CRM），不得要求使用者填平台金鑰。
+3. `npm run pack` 印出「警告:…平台能力已涵蓋」就是違反 1 或 2：照警告改成 `/cap/<kind>` 後重新打包，不要當成可以忽略的提醒。上架掃描用同一組規則。唯一例外：使用者已照「什麼時候停下來問」明確同意自帶金鑰直連（例如要用平台沒有的模型）——這時保留警告、在回報裡寫明是使用者同意的；警告點到的是開發商自己服務的變數（名稱剛好含 OPENAI／BRAVE／PLACES 這個詞——以 `_` 為界，不要求 KEY／TOKEN 結尾；名稱含 `AZURE` 這個詞（同樣以 `_` 為界，例如 `AZURE_OPENAI_KEY`）的不提醒），告訴使用者、不要改。
+4. cap 回錯誤時，依錯誤碼分三類回給使用者，照 `daily_note/backend/router.py` 的 `CAP_ERRORS`：
+
+| 錯誤碼 | 回給使用者 | 會不會扣點 |
+|---|---|---|
+| `insufficient_points`、`request_limit`、`daily_limit`（402）；`call_limit`、`busy`（429）；`unavailable`（503）；`input_too_long`（400） | 同一個狀態碼，一句中文說原因與下一步（儲值、縮短內容、明天再試、稍後再試） | 說「這次不會扣點」 |
+| `timeout`（504）；上游回應無法解析 | 504／502，請稍後再試 | 說「這次可能已扣少量點數」 |
+| `invalid_token`、`forbidden_source`、`body_too_large`、`invalid_body`、`request_closed`、`model_not_allowed` | 502「服務暫時無法使用」（這些是程式問題，不要把錯誤碼給使用者看） | 說「這次不會扣點」 |
+| 其他（平台 500、`upstream`、沒見過的錯誤碼） | 502「服務暫時無法使用」 | 說「這次可能已扣少量點數」 |
+
+## 硬規則：Google 連線
+
+項目要讀寫使用者的 Google（雲端硬碟、試算表、Gmail、日曆）時，照這段做；平台目前開放哪些連線以〈目前開放狀態〉為準。
+
+1. 在 `ops.yaml` 宣告：用到的端點寫 `conn`（`gdrive`、`gsheets`、`gmail`、`gcal`），並在檔案最上層寫 `google_scopes`（只列需要的最小範圍，例如 `[drive.file]`）。沒宣告 `conn` 的端點拿不到 token。
+2. token 只從請求標頭 `X-Aip-Conn-google` 拿，用來組 `Authorization: Bearer <token>` 呼叫 Google API。使用者還沒連結時，平台會回 409 `請先連結 Google`；後端自己也要檢查標頭，沒有就回 409，不要用空 token 去呼叫 Google。
+3. 不自己做 OAuth、不要使用者貼 token、不用 refresh token。
+4. 不把 Google 主機寫進 `network.allow`：宣告了 Google 類 `conn` 的項目，平台會自動放行 Google 主機。
+5. token 不存 KV、不寫檔、不寫 log、不放進錯誤訊息、不回給前端。
+6. 呼叫 Google 一定設逾時（總時限遠低於平台的 60 秒）；Google 回 401／403／429／5xx 與逾時，各自對應一句中文（原因＋下一步）與合適的狀態碼，不要把 Google 的回應內容原樣轉給前端。Google 的 401（授權失效）回 409、不要回 401：平台上 401 代表使用者的登入過期。
+7. 查詢字串（例如 Drive 的 `q`）不拼使用者輸入；使用者輸入只放在 JSON body 或經過驗證後的參數。
+8. 本機要試真的 Google，由使用者自己把 access token 填進 `<代號>/aiop.local.json` 的 `conn.google`。你不要建立、讀取或改這個檔，也不要自己去取 token。
+9. 參考實作是 `drive_folders/`：`ops.yaml`、`backend/drive.py`（呼叫與錯誤對應）、`backend/router.py`（標頭與驗證）、`tests/`（用假的 HTTP 傳輸測，不打真的 Google）。
+
 ## 一定要守的規則
 
 違反這些，掃描或審核會退件，或本機能跑、上平台就壞。
@@ -49,10 +79,9 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 - `router.py` 的每支 API 都要登記在 `ops.yaml`，`ops.yaml` 也不能多出不存在的 API。
 - 身分只讀請求標頭 `X-Aip-Mid`、`X-Aip-Staffid`，不自己解析 token。
 - 要存的資料用平台 KV，照 `daily_note/backend/kv.py` 的寫法，帶這次請求的 `X-Aip-Callback-Token`。不要寫本機檔案；容器只有 `/tmp` 可寫。
-- 要用搜尋、抓網頁、LLM、OCR、地點時，一律打 `${AIP_CALLBACK_URL}/cap/<kind>`（`kind`＝`search`／`fetch`／`llm`／`ocr`／`places`），帶這次請求的 `X-Aip-Callback-Token`；欄位、上限、錯誤碼以 `aiop/capabilities.json` 為準。不要直接呼叫 OpenAI、Brave、Google 等上游。
-- 不在項目裡放平台金鑰：不寫進程式、測試、`env.example` 或 `env.local`。本機要測真結果，由使用者自己把金鑰填進 `<代號>/cap.local.env`（只有預覽閘道讀，不進後端環境、不打包）。你不要建立、讀取或改這個檔。
+- 平台能力與平台金鑰照上面的「硬規則」。本機要測 cap 真結果，由使用者自己把金鑰填進 `<代號>/cap.local.env`（只有預覽閘道讀，不進後端環境、不打包）。你不要建立、讀取或改這個檔。
 - `llm` 只用 `aiop/capabilities.json` 列出的模型，不傳 `temperature` 與其他未列欄位；`est_usd` 與 `cap_est_usd` 都是 `ops.yaml` 裡各個 paid 端點的欄位（不是 manifest），照實估後寫進該端點。
-- 金鑰只從環境變數讀，名稱列在 `env.example`（每個變數上一行註明從哪申請、必填或選填，值留空）。本機的值放 `<代號>/env.local`。
+- 開發商自己的服務金鑰只從環境變數讀，名稱列在 `env.example`（每個變數上一行註明從哪申請、必填或選填，值留空）。本機的值放 `<代號>/env.local`。
 - 不執行系統指令、不讀全部環境變數、不讀寫項目以外的路徑、不連 `network.allow` 沒列的網域。
 - 錯誤回 4xx 與一句給使用者看的中文：寫原因與下一步。不回堆疊或原始錯誤。
 - `requirements.txt` 只用有 binary wheel 的套件。
@@ -75,13 +104,14 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 不要做
 - 不要建立 `.env`、`*.pem` 或任何含金鑰的檔案，也不要把金鑰寫進程式碼或測試。
 - 不要修改 `aiop/`：那是平台同步的工具，改了會跟平台對不上。
-- 不要改 `daily_note/`：那是範例，要參考就讀。
+- 不要改 `daily_note/`、`drive_folders/`：那是範例，要參考就讀。
 
 ## 什麼時候停下來問
 
 - 同一個錯誤修兩次還是失敗。
 - 需求要用到〈目前開放狀態〉中尚未開放的能力。
 - 要新增 `network.allow` 網域、或要寫入外部服務，而使用者沒提過。
+- 需求要用平台能力沒有的 LLM、搜尋等服務（例如指定別家模型），或使用者要求自帶平台金鑰直連。
 - 規範頁讀不到，或規範與這份檔案寫的不一樣（以規範頁為準，並告訴使用者）。
 
 ## 規範在哪
@@ -99,7 +129,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 | 平台能力與項目分類（場域、子別） | https://testaierp.tw66.com.tw/documents/capabilities-and-domains.html | 填 manifest 時 |
 | 上架流程（部署在平台） | https://testaierp.tw66.com.tw/documents/platform-flow.html | 打包後 |
 
-本機預覽和平台不一樣的地方見 `README.md` 的〈本機與平台的差異〉：本機不帶連線標頭（準備中）、preview 與 dev 不擋 `network.allow`（也不擋 `http://` 與非 443 埠；平台出站只放行 HTTPS 443，要用 docker 模式驗）、點數是模擬值。所以 preview 過了，不代表對外連線合規；有連外的項目，交付前請使用者再用 `npm run preview:docker -- <代號>` 驗一次，並自己對照 `network.allow` 檢查。
+本機預覽和平台不一樣的地方見 `README.md` 的〈本機與平台的差異〉：本機只在使用者（開發者）自己於 `aiop.local.json` 填了 `conn.google` 時（你不要動這個檔），才對 Google 類端點帶連線標頭（LINE 本機不帶）、preview 與 dev 不擋 `network.allow`（也不擋 `http://` 與非 443 埠；平台出站只放行 HTTPS 443，要用 docker 模式驗）、點數是模擬值。所以 preview 過了，不代表對外連線合規；有連外的項目，交付前請使用者再用 `npm run preview:docker -- <代號>` 驗一次，並自己對照 `network.allow` 檢查。
 
 ## 回報格式
 

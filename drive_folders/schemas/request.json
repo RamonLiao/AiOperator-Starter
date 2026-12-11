@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /folders 請求",
+  "type": "object",
+  "required": ["name"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "資料夾名稱。去掉頭尾空白後 1 到 100 字，不能含換行、跳格等控制字元",
+      "examples": ["2026 年度專案"]
+    }
+  }
+}

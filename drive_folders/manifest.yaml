@@ -1,0 +1,10 @@
+name: drive_folders
+version: 1.0.0
+display_name: 雲端硬碟資料夾
+domain: 辦公與行政
+subdomain: 表單與跨系統流程
+short_desc: 在你的 Google 雲端硬碟建立資料夾，並列出這個項目建過的
+pain: 專案開始要手動到雲端硬碟一個個建資料夾，名稱又不統一
+vendor: example-studio
+contact: dev@example.com
+shell: "1"

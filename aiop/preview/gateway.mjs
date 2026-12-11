@@ -78,6 +78,10 @@ const err = (res, status, code) => json(res, status, { error: code });
 export const NOT_FOUND_MESSAGE = '找不到這個項目';
 export const UPSTREAM_MESSAGE = '服務暫時無法使用';
 export const TIMEOUT_MESSAGE = '服務回應逾時';
+// 平台 _conn_headers 的兩個 409（逐字）：ops.yaml 沒宣告 google_scopes／使用者沒連結 Google
+export const GOOGLE_NO_SCOPE_MESSAGE = '此項目未宣告 Google 權限';
+export const GOOGLE_NOT_LINKED_MESSAGE = '請先連結 Google';
+export const GOOGLE_CONN_HEADER = 'x-aip-conn-google';
 
 // paid 請求的使用者層錯誤：格式與訊息逐字照平台 gate（{"detail":{"reason","message"}}）
 export const GATE_MSG = {
@@ -217,7 +221,10 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   capTotalTimeoutMs = caps.limits.timeout_sec_with_cap_est * 1000, drainMs = caps.limits.drain_sec * 1000,
   timers = { setTimeout, clearTimeout },
   // 終端機診斷輸出（每個 paid 請求一行）；預設不輸出
-  log = () => {} }) {
+  log = () => {},
+  // Google 類 conn：token 來自 aiop.local.json 的 conn.google；googleScopes＝ops.yaml 的 google_scopes（空＝沒宣告）；
+  // notice 只收操作提示（不含 token），同一個閘道只提示一次
+  googleToken = undefined, googleScopes = [], googleKinds = caps.manifest.google_conn_kinds, notice = () => {} }) {
   const say = (m) => { try { log(m); } catch (e) { /* 診斷輸出不得影響請求 */ } };
   const tokens = createTokens({ now, ttlSec: caps.callback.token_ttl_sec });
   const capRouter = createCapRouter({ caps, tokens, registry, providers, ledger, now });
@@ -231,6 +238,25 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   let outcomeSeq = 0;
   let lastOutcome = null;
   const setOutcome = (o) => { outcomeSeq += 1; lastOutcome = { seq: outcomeSeq, ...o }; };
+  let noticed = false;
+  const hasGoogleScopes = Array.isArray(googleScopes) && googleScopes.some((x) => typeof x === 'string' && x !== '');
+  // 端點 conn 含 Google 類 → 仿平台 _conn_headers 的判定；回 { detail }（409）、{ token } 或 null（不需要）。
+  // 與平台不完全相同：本機只檢查「google_scopes 非空」與「有沒有填 token」；不檢查 scope 是否在平台開放的範圍內
+  // （平台會回 409「此項目要求的 Google 權限不開放」），也不會把 token 縮到宣告的範圍（token 的實際範圍由開發者自己取得時決定）。
+  // 可用的 google_scopes 以文件站〈目前開放狀態〉為準。
+  function googleConn(ep) {
+    const conn = [].concat(ep.conn ?? []);
+    if (!conn.some((k) => googleKinds.includes(k))) return null;
+    if (!hasGoogleScopes) return { detail: GOOGLE_NO_SCOPE_MESSAGE };
+    if (!googleToken) {
+      if (!noticed) {
+        noticed = true;
+        try { notice('這個項目的端點用了 Google 連線，但 aiop.local.json 沒有 conn.google；請把 Google access token 填進去：{"conn": {"google": "<token>"}}（約一小時過期），改完重啟預覽'); } catch (e) { /* 提示不得影響請求 */ }
+      }
+      return { detail: GOOGLE_NOT_LINKED_MESSAGE };
+    }
+    return { token: googleToken };
+  }
   const paidLocks = new Set(); // 進行中的 paid：鍵＝mid|staffid（同平台：以使用者為單位）
   const scope = `${item}|${mid}|${staffid}`;
   const cScope = companyScope(item, mid);
@@ -389,6 +415,10 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
         }
       };
       const deliver = (o) => (paid ? settleAndSend(o) : send(o));
+      // 同平台順序：paid 預扣與登記之後、送給後端之前；409 走閘道自己的錯誤路徑（paid 照失敗結算：不收項目費、放預扣與鎖）
+      const g = googleConn(ep);
+      if (g?.detail !== undefined) return deliver({ status: 409, detail: g.detail });
+      if (g) headers[GOOGLE_CONN_HEADER] = g.token; // 瀏覽器帶的 x-aip-* 早已丟棄；這裡才補
 
       let settled = false;
       let timer;

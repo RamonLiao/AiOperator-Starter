@@ -1,7 +1,7 @@
 # AI 營運官 項目開發新手包
 
 在自己電腦上開發、預覽、測試「AI 營運官」服務項目，打包成 zip 後上傳到 Hub。
-內附範例項目 `daily_note`（每日筆記），可直接跑起來，也能一行指令複製成自己的項目。
+內附兩個範例項目：`daily_note`（每日筆記，用平台的儲存空間與 LLM 能力，可一行指令複製成自己的項目）和 `drive_folders`（雲端硬碟資料夾，示範 Google 連線）。
 
 開發者文件站：https://testaierp.tw66.com.tw/documents.html（正式站上線後改為 https://aierp.tw66.com.tw/documents.html）
 
@@ -40,6 +40,30 @@ OPENAI_API_KEY=你的金鑰
 
 `locked` 是文件定義的「停用操作」狀態，平台目前不會傳 `true`；點數不足時平台一律回 `402`，頁面要自己處理 `402`。
 標題列的「鎖定狀態」按鈕只是讓你檢查頁面在 `locked` 時的樣子：切成「開」看按鈕是否正確停用，切回「關」恢復。
+
+## 第二個範例：`drive_folders`（Google 連線）
+
+`drive_folders` 在使用者的 Google 雲端硬碟「建立資料夾」，並列出這個項目建過的資料夾，是 Google 連線（`ops.yaml` 的 `conn: gdrive` 與 `google_scopes`、後端讀 `X-Aip-Conn-google` 標頭）的最小寫法，要做用到 Google 的項目可以照著抄。平台目前開放哪些連線，以文件站〈目前開放狀態〉為準：https://testaierp.tw66.com.tw/documents/status.html
+
+本機預覽要先在 `drive_folders/aiop.local.json` 填 Google access token（取得與格式見下方〈Google 連線（`conn.google`）〉）：
+
+```json
+{ "conn": { "google": "ya29.你的-access-token" } }
+```
+
+```bash
+npm run preview -- drive_folders
+```
+
+- **沒填 `conn.google`**：兩個步驟的區塊都會顯示「請先連結 Google」，請求不會送到後端；終端機會提示怎麼填。
+- **填了但 token 無效或過期**：後端收得到標頭、轉去問 Google，畫面顯示「Google 授權已失效，請重新連結 Google 後再試」。
+- **填了有效 token**：token 要有雲端硬碟的 `drive.file` 範圍。建立的資料夾會真的出現在那個帳號的雲端硬碟，清單只列這個項目建立時加上標記的資料夾（`drive.file` 以授權的應用程式為單位，不是單一項目；範圍是透過 AI 營運官建立或使用者選給它的檔案）。
+- 清單裡的網址是可選取複製的文字，不是連結：項目頁在沙箱裡，另開的分頁會繼承沙箱而無法使用雲端硬碟。
+- 這個項目不扣點、不用 KV、不用平台能力，`manifest.yaml` 不寫 `network.allow`（Google 主機由平台自動放行）。
+
+測試與打包：`npm run test -- drive_folders`、`npm run pack -- drive_folders`；測試用假的 HTTP 傳輸，不會打到 Google。
+
+`npm run new` 仍是複製 `daily_note`，不會複製 `drive_folders`。
 
 ## 做自己的項目
 
@@ -156,6 +180,20 @@ npm run pack -- <項目>
 - 點數不足時本機和平台一樣回 `402`，不會鎖定頁面。
 - 費用是模擬值：沒填金鑰時 cap 用 `aiop/capabilities.json` 的假單價；填了金鑰用上游回報的用量乘單價表。真實扣點以平台為準。
 
+## Google 連線（`conn.google`）
+
+端點在 `ops.yaml` 宣告 `conn: gdrive`（或 `gsheets`、`gmail`、`gcal`）時，本機預覽會把 `aiop.local.json` 的 `conn.google` 當 Google access token，以 `X-Aip-Conn-google` 標頭轉給後端；沒宣告這類 `conn` 的端點拿不到。需要先在 `ops.yaml` 寫 `google_scopes`。
+
+```json
+{ "conn": { "google": "ya29.你的-access-token" } }
+```
+
+- token 要自己取得；access token 約一小時過期，過期後換新的、改完存檔後重啟預覽。
+- 只收可見 ASCII（不可有空白、換行），最長 4096 字元；格式不對會在啟動前報錯（錯誤訊息不會印出內容）。
+- `aiop.local.json` 不會被打包、已列 `.gitignore`；token 不會出現在終端機輸出與回給瀏覽器的內容。
+- 沒填時端點回 409 `請先連結 Google`，終端機提示一次怎麼填。`conn: line` 本機不會帶標頭、也不擋。
+- 與平台的差異：本機只檢查 `google_scopes` 非空與有沒有填 token，**不會**檢查 scope 是否在平台開放的範圍內（平台會回 409 `此項目要求的 Google 權限不開放`），也不會把 token 縮到宣告的範圍。可用的 `google_scopes` 請查文件站〈目前開放狀態〉：https://testaierp.tw66.com.tw/documents/status.html
+
 ## Docker 模式
 
 ```bash
@@ -165,7 +203,7 @@ npm run preview:docker -- <項目>
 閘道與畫面照常跑在你的電腦上，**項目後端改在容器裡跑**，用來驗證上平台之後的限制：
 
 - 容器限制同平台：唯讀檔案系統（只有 `/tmp` 可寫、64MB、不可執行）、丟掉所有 capability、非 root 使用者、256MB 記憶體、0.5 顆 CPU、最多 64 個行程。
-- 對外連線只通 manifest `network.allow` 列的網域，而且要完全相符；不能連 IP 位址、內網位址；沒宣告的網域會被擋。**平台出站只放行 HTTPS（CONNECT 到 :443）**：`http://` 或非 443 埠的連線在平台會被擋，本機 docker 模式同樣擋。這是本機最接近平台的外連檢查。
+- 對外連線只通 manifest `network.allow` 列的網域（另加：任一端點宣告 Google 類 `conn` 時，自動放行平台固定的四個 Google 主機，與平台上架時相同；`conn: line` 本機不加），而且要完全相符；不能連 IP 位址、內網位址；沒宣告的網域會被擋。**平台出站只放行 HTTPS（CONNECT 到 :443）**：`http://` 或非 443 埠的連線在平台會被擋，本機 docker 模式同樣擋。這是本機最接近平台的外連檢查。
 - 前端也在容器裡建置（`node:22` 映像：`npm ci --ignore-scripts`、`vite build`，上限 300 秒、`dist` 上限 20MB；非 root、唯讀根、896MB 記憶體），和平台建置步驟相同。差別：平台的建置網路只通 npm registry，本機做不到，沿用 Docker 預設網路。
 - 後端的回呼（KV、cap）經過閘道內建的 proxy 回到閘道。
 - 第一次會建映像，要幾分鐘；沒有 Docker 或 Docker 沒啟動會直接報錯，不會退回一般模式。
@@ -178,8 +216,8 @@ npm run preview:docker -- <項目>
 
 | 項目 | 本機（preview / dev） | 平台 |
 |---|---|---|
-| 連線標頭 `X-Aip-Conn-*` | 不會帶（準備中，平台開放後本機才會跟進） | 依公司連線帶入（目前開放狀態見文件站〈目前開放狀態〉） |
-| `network.allow` | preview／dev 不會擋（含 `http://`、非 443 埠），只提醒；要驗證請用 `npm run preview:docker` | 依設定限制對外連線：主機名要完全相符，不收 IP、不通內網；只限 HTTPS 443（`http://` 或非 443 埠一律被擋） |
+| 連線標頭 `X-Aip-Conn-*` | Google（`conn` 含 `gsheets`、`gdrive`、`gmail`、`gcal`）：`aiop.local.json` 的 `conn.google` 有填才帶 `X-Aip-Conn-google`，沒填回 409 `請先連結 Google`（`ops.yaml` 沒寫 `google_scopes` 回 409 `此項目未宣告 Google 權限`），都不會轉給後端、不扣點；LINE：本機不帶。**判定不等於平台**：本機只檢查 `google_scopes` 非空與有沒有填 token，不檢查 scope 是否在平台開放的範圍內（平台會回 409 `此項目要求的 Google 權限不開放`），也不會把 token 縮到宣告的範圍；可用的 `google_scopes` 查文件站〈目前開放狀態〉 | 依公司連線帶入（目前開放狀態見文件站〈目前開放狀態〉） |
+| `network.allow` | preview／dev 不會擋（含 `http://`、非 443 埠），只提醒；要驗證請用 `npm run preview:docker`（docker 模式與平台一樣，任一端點宣告 Google 類 `conn` 時自動放行四個 Google 主機，不必、也不要寫進 `network.allow`；LINE 本機不放行） | 依設定限制對外連線：主機名要完全相符，不收 IP、不通內網；只限 HTTPS 443（`http://` 或非 443 埠一律被擋） |
 | 點數 | 本機帳本：預設餘額 US$10，預扣、結算、不足回 402，規則對齊平台；費用為模擬值 | 真實帳號與點數 |
 | 身分（`X-Aip-Mid`、`X-Aip-Staffid`） | 預設 mid 1、staffid 1，可在 `aiop.local.json` 改 | 依登入者帶入 |
 | 回呼 token（`X-Aip-Callback-Token`） | 本機閘道簽發，5 分鐘有效、綁這次請求；cap 只在 paid 請求進行中收，之後回 410，缺或錯回 401 | 平台簽發，語意相同；另外會檢查呼叫來源，本機不模擬 |

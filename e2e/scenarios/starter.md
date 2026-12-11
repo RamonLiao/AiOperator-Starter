@@ -90,3 +90,41 @@
 | H13 | 假上游延遲數秒：送出後、完成前 | 畫面有名稱為「整理中」的狀態指示（轉圈＋「整理中…」文字）；完成顯示摘要後此指示消失 |
 
 H9–H13 來源：2026-12-11 使用者裁定（確認框顯示預估金額、Esc 關確認框、360 寬按鈕不需捲動、等待要有轉圈、補 504 e2e）。
+
+## I 打包前 cap 提醒（2026-12-11 探索報告＋starter-three-blocks 第 1 塊；待確認項由 worker 依「與上架掃描同規則」裁定）
+
+以 `npm run new -- <代號>` 建新項目後修改 `manifest.yaml`／`env.example` 再 `npm run pack -- <代號>`。警告只印在指令輸出（stdout），格式「警告:<檔名> …平台能力已涵蓋，建議改用 ${AIP_CALLBACK_URL}/cap/<能力>…〈平台介面〉<文件連結>。自帶金鑰仍可上架，這只是提醒。」
+
+| # | 操作 | 預期 |
+|---|---|---|
+| I1 | `network.allow` 列 `api.openai.com`、`api.search.brave.com`、`places.googleapis.com` 與自家網域 `api.my-crm.example.com` | exit 0、產出 zip；三條 `manifest.yaml` 警告分別建議 `/cap/llm`＋`/cap/ocr`、`/cap/search`、`/cap/places`，每條附 `platform-interface.html` 連結；自家網域不警告 |
+| I2 | `network.allow` 同一主機列兩次（大小寫不同，如 `api.openai.com`、`API.OpenAI.com`） | 只警告一次 |
+| I3 | `env.example` 有 `OPENAI_API_KEY=sk-fake-123`、`export BRAVE_SEARCH_API_KEY=`、`# GOOGLE_PLACES_API_KEY=x`（註解）、`MY_CRM_API_KEY=crm-secret-999` | exit 0、產出 zip；`env.example` 警告兩條（OPENAI_API_KEY→`/cap/llm`、BRAVE_SEARCH_API_KEY→`/cap/search`）；註解行與自家金鑰不警告；輸出不含 `sk-fake-123`、`crm-secret-999` |
+| I4 | 沒有 `network`、`env.example` 不含平台金鑰（`npm run new` 原樣） | 沒有任何「警告:」，exit 0 |
+| I5 | `network.allow` 列 `api.openai.com` 且另列不合格式的 `bad_host.example.com` | 先印 OpenAI 警告，再印「未產出 zip」錯誤；exit 1、沒有 zip |
+| I6 | `env.example` 有 `OPENAI_MODEL=gpt-x`、`MY_OPENAI_TOKEN=tok-secret-1`、`BRAVE_X=1`、`PLACES_ID=abc` | exit 0、產出 zip；三條 `env.example` 警告：一條列出 `OPENAI_MODEL`、`MY_OPENAI_TOKEN`（含「自備 OpenAI」與 `/cap/llm`）、一條列出 `BRAVE_X`（`/cap/search`）、一條列出 `PLACES_ID`（`/cap/places`）；輸出不含 `tok-secret-1` |
+| I7 | `env.example` 只有 `XOPENAI_KEY=1`、`OPENAIKEY=1`、`OPENAI2_KEY=1` | 沒有任何「警告:」，exit 0、產出 zip |
+| I8 | `env.example` 只有 `AZURE_OPENAI_KEY=1` | 沒有任何「警告:」，exit 0、產出 zip |
+| I9 | `env.example` 有 `OPENAI_A=` 到 `OPENAI_G=` 共 7 個 | 只有一條 `env.example` 警告，列出 `OPENAI_A、OPENAI_B、OPENAI_C、OPENAI_D、OPENAI_E`，後接「等 7 個」；不出現 `OPENAI_F`、`OPENAI_G` |
+
+裁定（不測）：只比對 cap 實際打的完整主機（`openai.com`、`maps.googleapis.com` 不警告，與上架掃描同）；Anthropic／Gemini 金鑰不警告（平台無對應能力）；`OPENAI_BASE_URL` 這類含 `OPENAI` 一詞的名稱自 2026-12-11 起會警告（見 I6）；缺必填檔、`.pem`／`.env` 這類檔案層級錯誤先擋、不顯示警告（修完再打包會看到）；警告走 stdout（與既有 `.key` 警告一致）。
+
+I6–I9 來源：2026-12-11 探索報告（規則改成與上架掃描採用版相同：名稱含 `OPENAI`／`BRAVE`／`PLACES` 一詞、以 `_` 為界就提醒，不要求 KEY／TOKEN 結尾；含 `AZURE` 一詞的略過；每個服務一條、最多列 5 個）。裁定（不測）：小寫名稱照樣提醒（與上架掃描同，先轉大寫再比對）。
+
+## J Google 連線範例 drive_folders（2026-12-11 探索報告＋starter-three-blocks 第 2 塊；待確認項由 worker 依「與平台同行為」裁定）
+
+`drive_folders` 的本機設定檔是 `drive_folders/aiop.local.json`；每個情境自己建立或刪除它，改完要重啟預覽才生效。
+
+| # | 操作 | 預期 |
+|---|---|---|
+| J1 | 沒有 `aiop.local.json`：`npm run preview -- drive_folders` → 開啟頁面 | 標題列顯示「drive_folders」；頁面有「步驟一　建立資料夾」、輸入框「資料夾名稱」、按鈕「建立資料夾」、「步驟二　已建立的資料夾」、按鈕「重新載入」；步驟二區塊顯示「請先連結 Google」 |
+| J2 | 接 J1：輸入「測試資料夾」→ 按「建立資料夾」→ 再按「重新載入」 | 步驟一區塊（按鈕下方）顯示「請先連結 Google」；終端機出現含「aiop.local.json 沒有 conn.google」的「提示:」，整段輸出中「提示:」只出現 1 次 |
+| J3 | 接 J1：輸入框空白、或只打空白 | 「建立資料夾」按鈕停用（不能按） |
+| J4 | 接 J1：按標題列「鎖定狀態：關」切成「鎖定狀態：開」，在輸入框打字 | 「建立資料夾」與「重新載入」都停用；切回「關」後「建立資料夾」可按、打過的字還在 |
+| J5 | `aiop.local.json` 寫成 `{"conn":"tok-should-not-echo-1"}` → `npm run preview -- drive_folders` | 啟動前結束、exit 1；輸出含「aiop.local.json 的 conn 必須是」；輸出不含 `tok-should-not-echo-1`；沒有印出「已啟動」 |
+| J6 | `aiop.local.json` 寫成 `{"conn":{"google":"tok should-not-echo-2"}}`（值含空白）；另一輪寫成 `{"conn":{"google":""}}` | 兩輪都啟動前結束、exit 1；輸出含「conn.google 必須是」與「可見 ASCII」；輸出不含 `should-not-echo-2` |
+| J7 | `aiop.local.json` 寫成 `{"conn":{"google":"tok-ok-3","slack":"x"}}` | 啟動前結束、exit 1；輸出含「conn 有不認得的鍵」與「slack」；輸出不含 `tok-ok-3` |
+| J8 | `drive_folders/aiop.local.json` 寫成 `{"conn":{"google":"tok-not-in-zip-4"}}` → `npm run pack -- drive_folders` | exit 0、產出 `drive_folders-1.0.0.zip`、沒有「警告:」；zip 內有 `manifest.yaml`、沒有 `aiop.local.json`；指令輸出不含 `tok-not-in-zip-4` |
+| J9 | `daily_note/aiop.local.json` 寫成 `{"conn":{"google":"tok-daily-5"}}` → `npm run preview -- daily_note` → 輸入筆記按「儲存」 | 顯示「已儲存」；終端機沒有「提示:」、也不含 `tok-daily-5` |
+
+裁定（不測）：`aiop.local.json` 填了 token 之後的路徑（後端帶著連線標頭呼叫 Google、Google 拒絕假 token 顯示「Google 授權已失效，請重新連結 Google 後再試」）依賴外網，不寫成 e2e，由閘道與範例的單元測試涵蓋；名稱 101 字與控制字元的錯誤句使用者從輸入框打不出來（輸入框上限 100 字、單行），不寫成 e2e，由範例測試涵蓋；提示在第一次呼叫 Google 連線的 API 時才印、不是啟動時（設計）；`{"conn":{}}` 視同沒填（設計）；執行中改 `aiop.local.json` 不生效、要重啟（README 已寫）。

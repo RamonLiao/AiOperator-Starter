@@ -128,6 +128,20 @@
     "fetch_per_call": 0,
     "local_mock": { "llm_usd": 0.001, "ocr_page_usd": 0.005808 }
   },
+  "cap_hints": {
+    "docs_url": "https://testaierp.tw66.com.tw/documents/platform-interface.html#平台能力",
+    "hosts": {
+      "api.openai.com": ["llm", "ocr"],
+      "api.search.brave.com": ["search"],
+      "places.googleapis.com": ["places"]
+    },
+    "env": [
+      { "pattern": "(?:^|_)OPENAI(?:_|$)", "caps": ["llm", "ocr"], "service": "OpenAI" },
+      { "pattern": "(?:^|_)BRAVE(?:_|$)", "caps": ["search"], "service": "Brave 搜尋" },
+      { "pattern": "(?:^|_)PLACES(?:_|$)", "caps": ["places"], "service": "Google 地點" }
+    ],
+    "env_skip": "(?:^|_)AZURE(?:_|$)"
+  },
   "manifest": {
     "name_re": "[a-z][a-z0-9_]{2,63}",
     "semver_re": "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)",
@@ -135,6 +149,8 @@
     "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],
     "kinds": ["read", "write", "paid"],
     "conn_kinds": ["gsheets", "gdrive", "gmail", "gcal", "line"],
+    "google_conn_kinds": ["gsheets", "gdrive", "gmail", "gcal"],
+    "google_hosts": ["www.googleapis.com", "sheets.googleapis.com", "gmail.googleapis.com", "forms.googleapis.com"],
     "network_allow": { "max": 50, "label_re": "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", "max_len": 253, "min_labels": 2 },
     "short_desc_max": 40,
     "pain_max": 50,

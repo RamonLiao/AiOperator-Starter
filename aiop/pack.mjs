@@ -7,6 +7,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { readManifest, readOps, readNetwork, validateManifest, readManifestFields, checkManifestFields, checkOpsLikeUpload } from './preview/manifest.mjs';
 import { loadCapabilities } from './capabilities.mjs';
+import { capHintWarnings } from './cap-hint.mjs';
 import { ZIP_LIMITS, checkRequirements, fileRuleProblems, checkPackageJsonDeps, checkLockfile } from './preview/platform-rules.mjs';
 
 // 與上架掃描 S1 的必填檔同（requirements.txt 不在 S1 清單，但 S7 缺它會失敗，見下方 missing 的額外檢查）
@@ -182,6 +183,13 @@ export function pack(itemDir, outDir = '.', { log = console.log } = {}) {
     const rq = checkRequirements(fs.readFileSync(path.join(root, 'backend/requirements.txt')));
     if (rq) problems.push(rq);
   }
+  // 與上架掃描同一組提醒（只警告不擋）：直連平台能力已涵蓋的服務、env.example 要使用者填平台金鑰
+  let network;
+  try { network = readNetwork(root); } catch (e) {
+    network = undefined;
+    if (!upload.ok) problems.push(e.message); // ops.yaml 不過時上面沒讀 network，格式錯誤在這裡補報
+  }
+  for (const w of capHintWarnings(root, network, caps)) log('警告:' + w);
   if (problems.length) throw new Error('項目內容不符平台上架規則,未產出 zip:\n  ' + problems.join('\n  '));
 
   // 上傳與部署兩關都要過,取較嚴的值

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { readManifest, readOps, readNetwork, validateManifest, readManifestFields, checkManifestFields, checkOpsLikeUpload } from './manifest.mjs';
+import { readManifest, readOps, readNetwork, validateManifest, effectiveAllow, readManifestFields, checkManifestFields, checkOpsLikeUpload } from './manifest.mjs';
 import { checkEnvRules, checkItemRequirements, treeFileBytes, PAGES_TOTAL_MAX } from './platform-rules.mjs';
 import { ensureVenv, startBackend, missingEnvReminder, readEnvLocal } from './backend.mjs';
 import { checkDocker, startDockerBackend, buildFrontendInDocker } from './docker.mjs';
@@ -203,24 +203,26 @@ async function main(argv) {
     item: name, upstream: `http://127.0.0.1:${backendPort}`, kv, ledger, caps, providers, endpoints,
     mid: local.mid, staffid: local.staffid, companyAdmin: local.companyAdmin, testMid: local.testMid,
     log: (m) => console.log('[點數] ' + m),
+    googleToken: local.conn?.google, googleScopes: ops?.google_scopes ?? [], notice: (m) => console.log('提示:' + m),
   });
   const devBase = makeDevBase(name);
   const server = createPreviewServer({ item: name, version, mode: mode === 'docker' ? 'preview' : mode, devBase, distDir, gateway });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
 
   if (mode === 'docker') {
-    // 出站規則與平台相同：只通 manifest network.allow（已驗證、完全相符）；回呼走 AIP_CALLBACK_URL
+    // 出站規則與平台相同：manifest network.allow（已驗證、完全相符）＋Google 類 conn 自動放行的 Google 主機；回呼走 AIP_CALLBACK_URL
+    const allow = effectiveAllow(checked.allow, checked.endpoints, caps);
     let cleanupDocker = null;
     cleanups.push(() => cleanupDocker?.());
     try {
       const started = await startDockerBackend({
-        itemDir, name, dataDir, allow: checked.allow, callbackIdleMs: caps.limits.callback_idle_sec * 1000,
+        itemDir, name, dataDir, allow, callbackIdleMs: caps.limits.callback_idle_sec * 1000,
         previewPort: port, backendPort, env: readEnvLocal(itemDir), imagePlatform,
         onExit: (code) => fatal('項目容器已結束(代碼 ' + code + '),後端輸出見上方'),
       });
       cleanupDocker = started.cleanup;
     } catch (e) { fatal(e.message); }
-    console.log('後端在 Docker 容器裡跑(' + (imagePlatform ?? '本機架構') + '),對外只通 manifest network.allow:' + (checked.allow.length ? checked.allow.join('、') : '(沒有宣告,所有對外連線都會被擋)'));
+    console.log('後端在 Docker 容器裡跑(' + (imagePlatform ?? '本機架構') + '),對外只通 manifest network.allow(Google 類 conn 另加平台自動放行的 Google 主機):' + (allow.length ? allow.join('、') : '(沒有宣告,所有對外連線都會被擋)'));
   } else {
     const backend = startBackend({
       python: py, itemDir, name, port: backendPort,

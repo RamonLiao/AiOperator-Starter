@@ -17,6 +17,19 @@ function idOf(name, v) {
   throw bad(name, '數字（例：1）');
 }
 
+// conn：目前只收 google（access token，開發者自己貼）。錯誤訊息只講欄位名稱，不回顯任何值（含 token 與未知鍵的值）
+const GOOGLE_TOKEN_RE = /^[\x21-\x7e]{1,4096}$/; // 可見 ASCII：無空白、CR、LF；長度上限同標頭注入防線
+function connOf(v) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('conn', 'JSON 物件（例：{"google": "<token>"}）');
+  const unknown = Object.keys(v).filter((k) => k !== 'google');
+  if (unknown.length) throw new Error(FILE_NAME + ' 的 conn 有不認得的鍵：' + unknown.map((k) => JSON.stringify(k.slice(0, 40))).join('、') + '（目前只收 google）');
+  if (v.google === undefined) return {};
+  if (typeof v.google !== 'string' || !GOOGLE_TOKEN_RE.test(v.google)) {
+    throw bad('conn.google', '1 到 4096 個可見 ASCII 字元的字串（不可有空白或換行）');
+  }
+  return { google: v.google };
+}
+
 export function readLocalConfig(itemDir) {
   const f = path.join(itemDir, FILE_NAME);
   if (!fs.existsSync(f)) return { ...DEFAULTS };
@@ -36,5 +49,6 @@ export function readLocalConfig(itemDir) {
     }
     out.balanceUsd = cfg.balanceUsd;
   }
+  if (cfg.conn !== undefined) out.conn = connOf(cfg.conn);
   return out;
 }

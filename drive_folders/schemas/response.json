@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /folders 回應",
+  "description": "成功回 200。失敗時回 {\"detail\": \"<中文原因與下一步>\"}：400 名稱不合規則；409 還沒連結 Google，或 Google 授權已失效（兩種訊息不同；平台的 401 代表登入過期，不用來表示 Google 授權失效）；403 Google 拒絕（沒有同意雲端硬碟權限）；429 Google 暫時限制呼叫次數（含 Google 以 403 回報的限流）；507 Google 雲端硬碟空間不足；502 Google 服務暫時無法使用；504 Google 回應逾時。GET /folders 的成功回應是 {\"folders\": [<同下的資料夾物件>, ...]}，最新的在前、最多 20 筆。",
+  "type": "object",
+  "required": ["id", "name", "url", "created_at"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Google 雲端硬碟的資料夾代號",
+      "examples": ["1AbCdEfGhIjK"]
+    },
+    "name": {
+      "type": "string",
+      "description": "資料夾名稱",
+      "examples": ["2026 年度專案"]
+    },
+    "url": {
+      "type": "string",
+      "description": "在雲端硬碟開啟這個資料夾的網址",
+      "examples": ["https://drive.google.com/drive/folders/1AbCdEfGhIjK"]
+    },
+    "created_at": {
+      "type": "string",
+      "description": "建立時間（ISO 8601，UTC）",
+      "examples": ["2026-12-06T01:02:03.000Z"]
+    }
+  }
+}

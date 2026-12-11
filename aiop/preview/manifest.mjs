@@ -155,6 +155,17 @@ export function validateManifest(obj, caps) {
   }
 }
 
+// 平台 deploy 的 _build_allow：任一端點宣告 Google 類 conn，就在 manifest network.allow 後面併入固定的 Google 主機（去重）。
+// 只給本機 docker 模式的出站限制用；LINE 本機不做。回傳新陣列。
+export function effectiveAllow(allow, endpoints, caps) {
+  const out = [...allow];
+  const kinds = new Set(caps.manifest.google_conn_kinds);
+  if (endpoints.some((e) => (e.conn ?? []).some((k) => kinds.has(k)))) {
+    for (const h of caps.manifest.google_hosts) if (!out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
 // ---------- readOps：把 ops.yaml 讀成平台收到的同形狀（只支援本檔需要的 YAML 子集，不引入 YAML 套件）----------
 // 支援：頂層 key: 值；endpoints: 底下 `- key: 值` 清單（也可寫 `- {a: 1, b: [x, y]}`）；值可為
 // 字串（可加引號）、數字、true／false、null／~、`[a, b]`、或 key 後換行的 `- x` 清單（conn、google_scopes）。
