@@ -4,6 +4,7 @@ node_modules/
 .aiop-data/
 dist/
 [Ee][Nn][Vv].[Ll][Oo][Cc][Aa][Ll]
+[Cc][Aa][Pp].[Ll][Oo][Cc][Aa][Ll].[Ee][Nn][Vv]
 .env
 .env.*
 *.zip
@@ -11,3 +12,4 @@ __pycache__/
 .DS_Store
 test-results/
 playwright-report/
+aiop.local.json

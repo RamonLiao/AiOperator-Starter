@@ -12,9 +12,18 @@ test.describe('F 測試與打包', () => {
     expect(r.out).not.toMatch(/\d+ failed/)
   })
 
-  test('F2 pack 產出 zip，不含 env.local／.env／.DS_Store／node_modules／.venv／.aiop-data', async ({ app }) => {
+  // 第二版起平台要求 CHANGELOG.md；範例不是 1.0.0 而缺檔時補上，讓測試專注在打包規則
+  const version = (item) => /^version:\s*["']?([^\s"']+)/m.exec(fs.readFileSync(path.join(item, 'manifest.yaml'), 'utf8'))[1]
+  const ensureChangelog = (item) => {
+    const f = path.join(item, 'CHANGELOG.md')
+    if (version(item) !== '1.0.0' && !fs.existsSync(f)) fs.writeFileSync(f, '# 變更紀錄\n')
+  }
+
+  test('F2 pack 產出 zip，不含 env.local／.DS_Store／node_modules／.venv／.aiop-data，其他隱藏檔照打包', async ({ app }) => {
     const item = path.join(app.dir, 'daily_note')
-    for (const f of ['env.local', 'Env.local', '.env', '.DS_Store']) fs.writeFileSync(path.join(item, f), 'x=1\n')
+    ensureChangelog(item)
+    for (const f of ['env.local', 'Env.local', '.DS_Store']) fs.writeFileSync(path.join(item, f), 'x=1\n')
+    fs.writeFileSync(path.join(item, '.gitignore'), 'dist\n')
     fs.mkdirSync(path.join(item, '.aiop-data'), { recursive: true })
     fs.writeFileSync(path.join(item, '.aiop-data/kv.json'), '{}')
     fs.mkdirSync(path.join(item, 'node_modules/pkg'), { recursive: true })
@@ -24,12 +33,13 @@ test.describe('F 測試與打包', () => {
 
     const r = await app.run(['pack', '--', 'daily_note'])
     expect(r.code, r.out).toBe(0)
-    const zip = path.join(app.dir, 'daily_note-1.0.0.zip')
+    const zip = path.join(app.dir, 'daily_note-' + version(item) + '.zip')
     expect(fs.existsSync(zip), r.out).toBe(true)
     const names = zipNames(zip)
     expect(names).toContain('manifest.yaml')
+    expect(names).toContain('.gitignore')
     const bases = names.map((n) => path.basename(n.replace(/\/$/, '')).toLowerCase())
-    for (const bad of ['env.local', '.env', '.ds_store']) expect(bases).not.toContain(bad)
+    for (const bad of ['env.local', '.ds_store']) expect(bases).not.toContain(bad)
     expect(names.filter((n) => /node_modules|\.venv|\.aiop-data/.test(n))).toEqual([])
   })
 
@@ -39,6 +49,16 @@ test.describe('F 測試與打包', () => {
     expect(r.code, r.out).not.toBe(0)
     expect(r.out).toContain('x.pem')
     expect(r.out).toMatch(/[一-鿿]/)
+    expect(fs.readdirSync(app.dir).filter((n) => n.endsWith('.zip'))).toEqual([])
+  })
+
+  test('F4 項目內有 .env 時 pack 報中文錯誤指出檔名並建議改寫 env.example，不產 zip', async ({ app }) => {
+    ensureChangelog(path.join(app.dir, 'daily_note'))
+    fs.writeFileSync(path.join(app.dir, 'daily_note/.env'), 'K=v\n')
+    const r = await app.run(['pack', '--', 'daily_note'])
+    expect(r.code, r.out).not.toBe(0)
+    expect(r.out).toContain('daily_note/.env') // 錯誤訊息要指出這個檔案（項目內路徑 .env，含項目資料夾）
+    expect(r.out).toContain('env.example')
     expect(fs.readdirSync(app.dir).filter((n) => n.endsWith('.zip'))).toEqual([])
   })
 })

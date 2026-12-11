@@ -3,13 +3,13 @@
 // 本檔把對 /v1/vendor/<本項目>/… 的 fetch 改成 postMessage 交給外框代發，其餘 fetch 維持原樣（會被 CSP 擋）。
 // 這裡的代號解析與路徑前綴檢查只是「第一層」；權威檢查在外框的 frame-guard.mjs，不可依賴本檔。
 // 本檔是 classic script，不能 import；MAX_INFLIGHT 抄自 frame-guard.mjs，兩處要一起改。
-// 只用 Node 20／常青瀏覽器支援的語法。
+// 只用 Node 22／常青瀏覽器支援的語法。
 (function () {
   'use strict';
 
   var MAX_INFLIGHT = 16; // 同 frame-guard.mjs 的 MAX_INFLIGHT
   // 單一請求等外框回應的上限（300 秒只是外層保險）。平台閘道對廠商後端的總時限是 60 秒，
-  // 預覽閘道同（逾時回 504 backend_timeout），所以廠商端點要在 60 秒內回完，不要靠這個上限。
+  // 預覽閘道同（逾時回 504「服務回應逾時」），所以廠商端點要在 60 秒內回完，不要靠這個上限。
   // 逾時要釋放名額，否則外框拒收（不回應）的請求會永久佔住 16 個名額。
   // 測試可在載入前設 window.__aiopTestTimeoutMs 縮短；正式環境沒人設，用預設值。
   var REQUEST_TIMEOUT_MS = typeof window.__aiopTestTimeoutMs === 'number' ? window.__aiopTestTimeoutMs : 300000;

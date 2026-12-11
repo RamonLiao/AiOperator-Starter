@@ -17,6 +17,7 @@ npm install                        # 第一次
 npm run new -- <代號>               # 從 daily_note 複製出新項目並換名
 npm run dev -- <代號>               # 開發，畫面熱更新（限制較寬鬆）
 npm run preview -- <代號>           # 上傳前驗收，工具頁的沙箱與內容安全限制與平台相同
+npm run preview:docker -- <代號>    # 同 preview，但後端在 Docker 容器跑，對外只通 network.allow（需要 Docker）
 npm run test -- <代號>              # 項目的 pytest＋vitest
 npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 ```
@@ -48,6 +49,9 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 - `router.py` 的每支 API 都要登記在 `ops.yaml`，`ops.yaml` 也不能多出不存在的 API。
 - 身分只讀請求標頭 `X-Aip-Mid`、`X-Aip-Staffid`，不自己解析 token。
 - 要存的資料用平台 KV，照 `daily_note/backend/kv.py` 的寫法，帶這次請求的 `X-Aip-Callback-Token`。不要寫本機檔案；容器只有 `/tmp` 可寫。
+- 要用搜尋、抓網頁、LLM、OCR、地點時，一律打 `${AIP_CALLBACK_URL}/cap/<kind>`（`kind`＝`search`／`fetch`／`llm`／`ocr`／`places`），帶這次請求的 `X-Aip-Callback-Token`；欄位、上限、錯誤碼以 `aiop/capabilities.json` 為準。不要直接呼叫 OpenAI、Brave、Google 等上游。
+- 不在項目裡放平台金鑰：不寫進程式、測試、`env.example` 或 `env.local`。本機要測真結果，由使用者自己把金鑰填進 `<代號>/cap.local.env`（只有預覽閘道讀，不進後端環境、不打包）。你不要建立、讀取或改這個檔。
+- `llm` 只用 `aiop/capabilities.json` 列出的模型，不傳 `temperature` 與其他未列欄位；`est_usd` 與 `cap_est_usd` 都是 `ops.yaml` 裡各個 paid 端點的欄位（不是 manifest），照實估後寫進該端點。
 - 金鑰只從環境變數讀，名稱列在 `env.example`（每個變數上一行註明從哪申請、必填或選填，值留空）。本機的值放 `<代號>/env.local`。
 - 不執行系統指令、不讀全部環境變數、不讀寫項目以外的路徑、不連 `network.allow` 沒列的網域。
 - 錯誤回 4xx 與一句給使用者看的中文：寫原因與下一步。不回堆疊或原始錯誤。
@@ -95,7 +99,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 | 平台能力與項目分類（場域、子別） | https://testaierp.tw66.com.tw/documents/capabilities-and-domains.html | 填 manifest 時 |
 | 上架流程（部署在平台） | https://testaierp.tw66.com.tw/documents/platform-flow.html | 打包後 |
 
-本機預覽和平台不一樣的地方見 `README.md` 的〈本機與平台的差異〉：本機不帶連線標頭、不擋 `network.allow`、點數是假值。所以 preview 過了，不代表對外連線合規；連外的網域一律自己對照 `network.allow` 檢查。
+本機預覽和平台不一樣的地方見 `README.md` 的〈本機與平台的差異〉：本機不帶連線標頭（準備中）、preview 與 dev 不擋 `network.allow`（也不擋 `http://` 與非 443 埠；平台出站只放行 HTTPS 443，要用 docker 模式驗）、點數是模擬值。所以 preview 過了，不代表對外連線合規；有連外的項目，交付前請使用者再用 `npm run preview:docker -- <代號>` 驗一次，並自己對照 `network.allow` 檢查。
 
 ## 回報格式
 

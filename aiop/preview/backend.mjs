@@ -4,10 +4,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { checkEnvRules, checkRequirements } from './platform-rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PY_MISSING = '需要 Python 3.13:請安裝後重試(macOS:brew install python@3.13)';
-const RESERVED = ['AIP_ITEM', 'AIP_CALLBACK_URL', 'PATH'];
 
 export function findPython(pathEnv = process.env.PATH) {
   for (const dir of String(pathEnv ?? '').split(path.delimiter)) {
@@ -54,6 +54,9 @@ function createVenv(venv, pathEnv) {
 
 // 回傳 <itemDir>/.venv 內的 python 路徑。venv 不存在才建；venv 壞掉（python 不可執行）自動砍掉重建一次；requirements 內容變了才重裝。
 export function ensureVenv(itemDir, { pathEnv = process.env.PATH, log = console.log } = {}) {
+  const reqErr = fs.existsSync(path.join(itemDir, 'backend', 'requirements.txt'))
+    ? checkRequirements(fs.readFileSync(path.join(itemDir, 'backend', 'requirements.txt'))) : null;
+  if (reqErr) throw new Error(reqErr);
   const venv = path.join(itemDir, '.venv');
   const py = path.join(venv, 'bin', 'python');
   let present = false;
@@ -119,8 +122,10 @@ export function missingEnvReminder(itemDir) {
 
 // env.AIP_CALLBACK_URL 必給；子進程 env 只有 AIP_ITEM、AIP_CALLBACK_URL、PATH、env.local 的鍵
 export function startBackend({ python, itemDir, name, port, env = {} }) {
-  const childEnv = {};
-  for (const [k, v] of Object.entries(readEnvLocal(itemDir))) if (!RESERVED.includes(k)) childEnv[k] = v;
+  const local = readEnvLocal(itemDir);
+  const envErr = checkEnvRules(local); // 與平台部署、docker 模式同一組規則；違規就不啟動
+  if (envErr) throw new Error('env.local 不符平台規則:' + envErr);
+  const childEnv = { ...local };
   childEnv.PATH = env.PATH ?? process.env.PATH ?? '';
   childEnv.AIP_ITEM = name;
   childEnv.AIP_CALLBACK_URL = env.AIP_CALLBACK_URL ?? '';

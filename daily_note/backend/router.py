@@ -5,7 +5,7 @@ import re
 from fastapi import APIRouter, HTTPException, Request
 
 from .kv import KV, KVError
-from .summary import summarize
+from .summary import CapError, summarize
 
 log = logging.getLogger("daily_note")
 router = APIRouter()
@@ -22,6 +22,37 @@ KV_ERRORS = {
     "value_too_large": (413, "這天的內容太長，無法儲存。請刪減內容後再儲存。"),
     "platform_error": (503, "儲存服務暫時無法使用。請稍後再試。"),
 }
+
+
+# 平台能力（cap）錯誤 → (HTTP 狀態, 給使用者看的原因與下一步)。
+# 回非 2xx 時項目費不收；cap 層在上游之前擋下的錯誤（402／429／503）也沒有平台能力費用，所以寫「不會扣點」。
+# 504 可能是上游已被呼叫後逾時，平台照單次上限估價收取，所以只說「可能已扣少量點數」。
+CAP_ERRORS = {
+    "insufficient_points": (402, "點數不足，無法整理摘要，這次不會扣點。請先儲值後再試。"),
+    "request_limit": (402, "這次整理的費用已達單次上限，這次不會扣點。請縮短記事內容後再試。"),
+    "daily_limit": (402, "今天的平台用量已達每日上限，這次不會扣點。請明天再試，或聯絡管理員。"),
+    "call_limit": (429, "這次整理的呼叫次數已用完，這次不會扣點。請稍後再試。"),
+    "busy": (429, "目前同時整理的人太多，這次不會扣點。請稍後再試。"),
+    "timeout": (504, "整理摘要逾時，這次可能已扣少量點數。請稍後再試。"),
+    "unavailable": (503, "摘要服務暫時無法使用，這次不會扣點。請稍後再試。"),
+    "no_result": (502, "摘要服務回應異常，這次可能已扣少量點數。請稍後再試。"),
+    "input_too_long": (400, "這天的內容太長，無法整理摘要，這次不會扣點。請刪減內容後再試。"),
+}
+
+
+# 確定在呼叫上游之前就被平台擋下的錯誤碼（驗證、請求狀態、請求內容）：沒有能力費用，可以說不會扣點
+CAP_PRE_UPSTREAM = {
+    "invalid_token", "forbidden_source", "body_too_large", "invalid_body", "request_closed", "model_not_allowed",
+}
+
+
+def _cap_http_error(exc: CapError) -> HTTPException:
+    if exc.code in CAP_ERRORS:
+        return HTTPException(*CAP_ERRORS[exc.code])
+    if exc.code in CAP_PRE_UPSTREAM:
+        return HTTPException(502, "摘要服務暫時無法使用，這次不會扣點。請稍後再試。")
+    # 其餘（平台 500、上游失敗、沒見過的錯誤碼）無法確定有沒有發生費用，不承諾不扣
+    return HTTPException(502, "摘要服務暫時無法使用，這次可能已扣少量點數。請稍後再試。")
 
 
 def _kv_http_error(exc: KVError) -> HTTPException:
@@ -105,8 +136,11 @@ async def make_summary(request: Request):
     if not isinstance(text, str) or not text:
         raise HTTPException(404, "這一天還沒有記事。請先在步驟一儲存內容，再整理摘要。")
     try:
-        summary = await summarize(text)
+        summary = await summarize(request, text)
+    except CapError as exc:
+        log.error("summarize failed: cap status=%s code=%s", exc.status, exc.code)
+        raise _cap_http_error(exc) from None
     except Exception as exc:  # 例外文字只進 log，不回給使用者
         log.error("summarize failed: %s", type(exc).__name__)
-        raise HTTPException(502, "摘要服務暫時無法使用，這次不會扣點。請稍後再試。") from None
+        raise HTTPException(502, "摘要服務暫時無法使用，這次可能已扣少量點數。請稍後再試。") from None
     return {"summary": summary}

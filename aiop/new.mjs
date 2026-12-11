@@ -6,13 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { NAME_RE } from './preview/manifest.mjs';
 
 const TEMPLATE = 'daily_note';
+const LOCAL_ONLY = new Set(['env.local', 'cap.local.env', 'aiop.local.json']);
 const SKIP_DIRS = new Set(['node_modules', 'dist', '__pycache__']);
 // 精確比對整個詞:前後不得緊鄰英數或底線(daily_notes、my_daily_note 不動)
 const WORD_RE = /(?<![A-Za-z0-9_])daily_note(?![A-Za-z0-9_])/g;
 
 function skip(name) {
   if (name.startsWith('.')) return true; // .venv .aiop .aiop-data .pytest_cache .DS_Store .env* 等
-  if (name.toLowerCase() === 'env.local') return true;
+  if (LOCAL_ONLY.has(name.toLowerCase())) return true; // 使用者本機才有的檔（金鑰、本機設定），不帶進新項目
   return SKIP_DIRS.has(name) || name.toLowerCase().endsWith('.zip');
 }
 

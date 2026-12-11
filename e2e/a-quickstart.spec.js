@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures/base.js'
+import { test, expect, START_POINTS } from './fixtures/base.js'
 
 const TOO_LONG = '這天的內容太長，無法儲存。請刪減內容後再儲存。'
 
@@ -8,11 +8,11 @@ test.describe('A 快速開始（preview）', () => {
     srv = await app.start('preview', 'daily_note')
   })
 
-  test('A1 啟動後印出網址，標題列顯示 daily_note 與 1,000 點', async ({ page }) => {
+  test('A1 啟動後印出網址，標題列顯示 daily_note 與預設餘額點數', async ({ page }) => {
     expect(srv.logs()).toContain('http://localhost:5170/')
     await page.goto(srv.url)
     await expect(page.getByRole('heading', { name: 'daily_note' })).toBeVisible()
-    await expect(page.getByText('1,000 點')).toBeVisible()
+    await expect(page.getByText(START_POINTS)).toBeVisible()
   })
 
   test('A2 輸入筆記按儲存顯示已儲存', async ({ page }) => {

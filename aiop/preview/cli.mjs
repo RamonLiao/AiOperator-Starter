@@ -1,16 +1,23 @@
 #!/usr/bin/env node
-// 用法：node aiop/preview/cli.mjs <dev|preview|test> <項目資料夾>
+// 用法：node aiop/preview/cli.mjs <dev|preview|docker|test> <項目資料夾>
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { readManifest } from './manifest.mjs';
-import { ensureVenv, startBackend, missingEnvReminder } from './backend.mjs';
+import { readManifest, readOps, readNetwork, validateManifest, readManifestFields, checkManifestFields, checkOpsLikeUpload } from './manifest.mjs';
+import { checkEnvRules, checkItemRequirements, treeFileBytes, PAGES_TOTAL_MAX } from './platform-rules.mjs';
+import { ensureVenv, startBackend, missingEnvReminder, readEnvLocal } from './backend.mjs';
+import { checkDocker, startDockerBackend, buildFrontendInDocker } from './docker.mjs';
 import { createPreviewServer, ensureNodeModules, buildFrontend, startVite, makeDevBase } from './server.mjs';
-import { createGateway } from './gateway.mjs';
+import { createGateway, pathRegex } from './gateway.mjs';
 import { KvStore } from './kv-store.mjs';
+import { readLocalConfig } from './local-config.mjs';
+import { loadCapabilities } from '../capabilities.mjs';
+import { createLedger } from './ledger.mjs';
+import { readCapEnv } from './cap-env.mjs';
+import { createProviders, capModes } from './providers/index.mjs';
 
-const USAGE = '用法:node aiop/preview/cli.mjs <dev|preview|test> <項目資料夾>';
+const USAGE = '用法:node aiop/preview/cli.mjs <dev|preview|docker|test> <項目資料夾>';
 
 const READY_MS = Number(process.env.AIOP_READY_TIMEOUT_MS) > 0 ? Number(process.env.AIOP_READY_TIMEOUT_MS) : 60000;
 
@@ -93,7 +100,11 @@ function runTests(itemDir, py) {
 }
 
 const children = [];
-const stop = () => { for (const c of children) { try { c.kill(); } catch (e) { /* 已結束 */ } } };
+const cleanups = []; // docker 模式的容器／網路清理（同步）
+const stop = () => {
+  for (const c of children) { try { c.kill(); } catch (e) { /* 已結束 */ } }
+  for (const f of cleanups) { try { f(); } catch (e) { /* 盡力而為 */ } }
+};
 
 function fatal(msg) {
   console.error('錯誤:' + msg);
@@ -103,9 +114,54 @@ function fatal(msg) {
 
 async function main(argv) {
   const [mode, dirArg] = argv;
-  if (!['dev', 'preview', 'test'].includes(mode) || !dirArg) { console.error(USAGE); return 2; }
+  if (!['dev', 'preview', 'docker', 'test'].includes(mode) || !dirArg) { console.error(USAGE); return 2; }
   const itemDir = path.resolve(dirArg);
   const { name, version } = readManifest(itemDir);
+  const local = readLocalConfig(itemDir); // 壞檔丟中文錯誤，在啟動任何東西之前中止
+  const caps = loadCapabilities();
+  // ops.yaml、manifest.yaml 的 network 照平台上架規則驗證；不過就印中文（含 field）並退出，不啟動任何東西。
+  // 有 ops.yaml 就原樣驗（缺 prefix／endpoints 照樣擋，不補預設）；完全沒有 ops.yaml 才當沒宣告端點。
+  const fieldsOk = checkManifestFields(readManifestFields(itemDir), caps);
+  if (!fieldsOk.ok) {
+    console.error('錯誤:manifest.yaml 不符平台上架規則(' + fieldsOk.field + '):' + fieldsOk.message);
+    return 1;
+  }
+  const rawOps = readOps(itemDir);
+  const upload = rawOps === null ? { ok: true, ops: null } : checkOpsLikeUpload(rawOps);
+  if (!upload.ok) {
+    console.error('錯誤:ops.yaml 不符平台上架規則(' + upload.field + '):' + upload.message);
+    return 1;
+  }
+  const ops = upload.ops;
+  const network = readNetwork(itemDir);
+  const checked = validateManifest({
+    name, version, ...(network === undefined ? {} : { network }),
+    ops: ops ?? { prefix: '/v1/vendor/' + name, endpoints: [] },
+  }, caps);
+  if (!checked.ok) {
+    const src = checked.field.startsWith('network') ? 'manifest.yaml' : 'ops.yaml';
+    console.error('錯誤:' + src + ' 不符平台上架規則(' + checked.field + '):' + checked.message);
+    return 1;
+  }
+  // 平台上架一定要有 ops.yaml（沒有就整個項目不收）；沒登記的路由平台一律回 404，本機照辦
+  if (ops === null && mode !== 'test') console.log('警告:項目資料夾沒有 ops.yaml。平台上架一定要有它,沒有的話整個項目不會被收;沒登記的 API 平台一律回 404,所以本機預覽現在所有 /v1/vendor 請求都會回 404。請先寫 ops.yaml 登記你的 API。');
+  for (const e of checked.endpoints) {
+    if (mode !== 'test' && pathRegex(e.path) === null) console.log('警告:ops.yaml 的 ' + e.method + ' ' + e.path + ' 用了平台不認得的路徑型別或重複的參數名稱(型別只有 str、path、int、float、uuid);平台會略過這條,請求一律 404,本機同。');
+  }
+  // 平台把 endpoints 的 path 接在 /v1/vendor/<name> 之後；閘道比對的是完整路徑
+  const endpoints = checked.endpoints.map((e) => ({ ...e, path: '/v1/vendor/' + name + e.path }));
+  // env.local、requirements.txt 照平台部署的規則：違規就在啟動任何東西之前停下（平台部署會直接失敗）
+  // test 模式不讀 env.local、平台也不跑測試，所以不用 env.local 的規則擋它
+  const envErr = mode === 'test' ? null : checkEnvRules(readEnvLocal(itemDir));
+  if (envErr) { console.error('錯誤:env.local 不符平台規則(平台部署會失敗):' + envErr); return 1; }
+  const reqErr = checkItemRequirements(itemDir);
+  if (reqErr) { console.error('錯誤:' + reqErr); return 1; }
+  const dataDir = path.join(itemDir, '.aiop-data');
+  let ledger = null;
+  if (mode !== 'test') { // 帳本檔壞了也要在啟動任何東西之前中止
+    fs.mkdirSync(dataDir, { recursive: true });
+    ledger = createLedger({ file: path.join(dataDir, 'ledger.json'), caps, balanceUsd: local.balanceUsd });
+  }
   const port = Number(process.env.AIOP_PORT ?? 5170);
   const backendPort = Number(process.env.AIOP_BACKEND_PORT ?? 5172);
   const fe = path.join(itemDir, 'frontend');
@@ -114,7 +170,12 @@ async function main(argv) {
     const portErr = await checkPorts(mode, port, backendPort);
     if (portErr) { console.error('錯誤:' + portErr); return 1; }
   }
-  const py = ensureVenv(itemDir);
+  // docker 模式後端在容器裡跑，不需要本機 python／.venv；其他模式完全不碰 docker
+  if (mode === 'docker') {
+    const dErr = checkDocker();
+    if (dErr) { console.error('錯誤:' + dErr); return 1; }
+  }
+  const py = mode === 'docker' ? null : ensureVenv(itemDir);
   if (mode === 'test') return runTests(itemDir, py);
   const reminder = missingEnvReminder(itemDir);
   if (reminder) console.log(reminder);
@@ -123,25 +184,52 @@ async function main(argv) {
   process.on('SIGINT', () => { stop(); process.exit(0); });
   process.on('SIGTERM', () => { stop(); process.exit(0); });
 
-  ensureNodeModules(fe);
+  const imagePlatform = process.env.AIOP_DOCKER_PLATFORM || undefined; // 例：linux/amd64（驗 x86 用）
+  if (mode === 'docker' && imagePlatform && !/^linux\/(amd64|arm64)$/.test(imagePlatform)) fatal('AIOP_DOCKER_PLATFORM 只能是 linux/amd64 或 linux/arm64');
+  if (mode !== 'docker') ensureNodeModules(fe); // docker 模式的 npm ci 在建置容器裡做
   let distDir;
-  if (mode === 'preview') distDir = buildFrontend(fe, name, version);
+  if (mode === 'preview' || mode === 'docker') {
+    try {
+      distDir = mode === 'docker' ? buildFrontendInDocker({ frontendDir: fe, dataDir, name, version, imagePlatform }) : buildFrontend(fe, name, version);
+    } catch (e) { fatal(e.message); }
+    const bytes = treeFileBytes(distDir);
+    if (bytes > PAGES_TOTAL_MAX) fatal('前端建置產物 dist 共 ' + bytes + ' 位元組,超過平台上限 ' + PAGES_TOTAL_MAX + '(20MB),平台部署會失敗。請縮小圖片／字型等資源');
+  }
 
-  const dataDir = path.join(itemDir, '.aiop-data');
-  fs.mkdirSync(dataDir, { recursive: true });
   const kv = new KvStore(path.join(dataDir, 'kv.json'));
-  const gateway = createGateway({ item: name, upstream: `http://127.0.0.1:${backendPort}`, kv });
+  const capEnv = readCapEnv(itemDir); // cap.local.env：只給平台能力 provider，不進後端子進程
+  const providers = createProviders({ caps, env: capEnv, config: local, log: (m) => console.log('[cap] ' + m) });
+  const gateway = createGateway({
+    item: name, upstream: `http://127.0.0.1:${backendPort}`, kv, ledger, caps, providers, endpoints,
+    mid: local.mid, staffid: local.staffid, companyAdmin: local.companyAdmin, testMid: local.testMid,
+    log: (m) => console.log('[點數] ' + m),
+  });
   const devBase = makeDevBase(name);
-  const server = createPreviewServer({ item: name, version, mode, devBase, distDir, gateway });
+  const server = createPreviewServer({ item: name, version, mode: mode === 'docker' ? 'preview' : mode, devBase, distDir, gateway });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
 
-  const backend = startBackend({
-    python: py, itemDir, name, port: backendPort,
-    env: { AIP_CALLBACK_URL: `http://127.0.0.1:${port}/_aiop/callback` },
-  });
-  children.push(backend);
-  backend.on('error', (e) => fatal('無法啟動後端(' + e.message + ')'));
-  backend.on('exit', (code) => { console.error('後端已結束(代碼 ' + code + ')'); stop(); process.exit(1); });
+  if (mode === 'docker') {
+    // 出站規則與平台相同：只通 manifest network.allow（已驗證、完全相符）；回呼走 AIP_CALLBACK_URL
+    let cleanupDocker = null;
+    cleanups.push(() => cleanupDocker?.());
+    try {
+      const started = await startDockerBackend({
+        itemDir, name, dataDir, allow: checked.allow, callbackIdleMs: caps.limits.callback_idle_sec * 1000,
+        previewPort: port, backendPort, env: readEnvLocal(itemDir), imagePlatform,
+        onExit: (code) => fatal('項目容器已結束(代碼 ' + code + '),後端輸出見上方'),
+      });
+      cleanupDocker = started.cleanup;
+    } catch (e) { fatal(e.message); }
+    console.log('後端在 Docker 容器裡跑(' + (imagePlatform ?? '本機架構') + '),對外只通 manifest network.allow:' + (checked.allow.length ? checked.allow.join('、') : '(沒有宣告,所有對外連線都會被擋)'));
+  } else {
+    const backend = startBackend({
+      python: py, itemDir, name, port: backendPort,
+      env: { AIP_CALLBACK_URL: `http://127.0.0.1:${port}/_aiop/callback` },
+    });
+    children.push(backend);
+    backend.on('error', (e) => fatal('無法啟動後端(' + e.message + ')'));
+    backend.on('exit', (code) => { console.error('後端已結束(代碼 ' + code + ')'); stop(); process.exit(1); });
+  }
   if (mode === 'dev') {
     const vite = startVite(fe, devBase, 5171, `http://localhost:${port}`);
     children.push(vite);
@@ -151,7 +239,11 @@ async function main(argv) {
   }
   await waitHealthy(backendPort);
   console.log('\nAI 營運官本機預覽(' + mode + ' 模式)已啟動:http://localhost:' + port + '/');
-  console.log('本機後端可連任何網址；上平台只能連 manifest network.allow 列的網域');
+  const MODE = { real: '真金鑰', mock: '假資料', off: '未設金鑰(回 503)', live: '真抓(守衛同平台)' };
+  const modes = capModes(capEnv);
+  console.log('平台能力(/cap/*):' + Object.entries(modes).map(([k, v]) => k + '＝' + MODE[v]).join('、'));
+  if (modes.llm === 'off') console.log('  要用 llm:把 OPENAI_API_KEY 填進 cap.local.env(ocr 也會改用真辨識)');
+  if (mode !== 'docker') console.log('本機後端可連任何網址；上平台只能連 manifest network.allow 列的網域(要驗證限制請用 docker 模式)');
   console.log('按 Ctrl+C 結束。');
   return null; // 常駐
 }

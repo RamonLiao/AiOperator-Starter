@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node aiop/preview/cli.mjs dev",
     "preview": "node aiop/preview/cli.mjs preview",
+    "preview:docker": "node aiop/preview/cli.mjs docker",
     "new": "node aiop/new.mjs",
     "test": "node aiop/preview/cli.mjs test",
     "pack": "node aiop/pack.mjs",

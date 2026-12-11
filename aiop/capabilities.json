@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "callback": {
+    "cap_path": "/cap/{kind}",
+    "kv_path": "/kv/{key}",
+    "token_header": "X-Aip-Callback-Token",
+    "token_ttl_sec": 300
+  },
+  "limits": {
+    "max_inflight": 4,
+    "hard_usd_per_request": 5.0,
+    "daily_usd": 50.0,
+    "daily_usd_test": 5.0,
+    "timeout_sec": 60,
+    "timeout_sec_with_cap_est": 150.0,
+    "drain_sec": 10.0,
+    "callback_idle_sec": 180,
+    "daily_tz": "Asia/Taipei",
+    "vendor_body_max": 262144
+  },
+  "order": ["auth", "slot", "body", "schema", "closed", "call_limit", "inflight", "fuse", "deadline", "provider"],
+  "kinds": {
+    "search": {
+      "max_body": 65536,
+      "call_limit": 20,
+      "fields": {
+        "q": { "type": "string", "required": true, "min_length": 1, "max_length": 200 },
+        "count": { "type": "integer", "required": false, "default": 5, "min": 1, "max": 10 },
+        "lang": { "type": "string", "required": false, "max_length": 16 }
+      },
+      "errors": [
+        [401, "invalid_token"], [403, "forbidden_source"], [413, "body_too_large"], [422, "invalid_body"],
+        [410, "request_closed"], [429, "call_limit"], [429, "busy"],
+        [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
+        [504, "timeout"], [502, "upstream"], [503, "unavailable"]
+      ]
+    },
+    "places": {
+      "max_body": 8192,
+      "call_limit": 10,
+      "fields": {
+        "keyword": { "type": "any", "required": false },
+        "location": { "type": "any", "required": false },
+        "industry": { "type": "any", "required": false },
+        "custom_keyword": { "type": "any", "required": false },
+        "count": { "type": "any", "required": false },
+        "min_rating": { "type": "any", "required": false },
+        "open_now": { "type": "any", "required": false }
+      },
+      "errors": [
+        [401, "invalid_token"], [403, "forbidden_source"], [413, "body_too_large"], [422, "invalid_body"],
+        [410, "request_closed"], [429, "call_limit"], [429, "busy"],
+        [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
+        [400, "bad_request"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
+      ]
+    },
+    "fetch": {
+      "max_body": 8192,
+      "call_limit": 20,
+      "fields": {
+        "url": { "type": "string", "required": true, "min_length": 1, "max_length": 2048 }
+      },
+      "errors": [
+        [401, "invalid_token"], [403, "forbidden_source"], [413, "body_too_large"], [422, "invalid_body"],
+        [410, "request_closed"], [429, "call_limit"], [429, "busy"],
+        [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
+        [400, "blocked_target"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
+      ]
+    },
+    "llm": {
+      "max_body": 785536,
+      "call_limit": 30,
+      "fields": {
+        "model": { "type": "string", "required": false },
+        "input": { "type": "string", "required": true },
+        "instructions": { "type": "string", "required": false },
+        "max_output_tokens": { "type": "integer", "required": false, "min": 16 },
+        "effort": { "type": "string", "required": false, "default": "low", "enum": ["low", "medium"] },
+        "json_schema": { "type": "object", "required": false }
+      },
+      "errors": [
+        [401, "invalid_token"], [403, "forbidden_source"], [413, "body_too_large"], [422, "invalid_body"],
+        [410, "request_closed"], [429, "call_limit"], [429, "busy"],
+        [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
+        [400, "model_not_allowed"], [400, "input_too_long"], [400, "bad_request"],
+        [504, "timeout"], [502, "upstream"], [503, "unavailable"]
+      ]
+    },
+    "ocr": {
+      "max_body": 28027824,
+      "call_limit": 10,
+      "fields": {
+        "images": {
+          "type": "array", "required": true, "min_length": 1, "max_length": 4,
+          "items": {
+            "b64": { "type": "string", "required": true, "min_length": 1, "max_length": 6990508 },
+            "mime": { "type": "string", "required": true, "enum": ["image/png", "image/jpeg"] }
+          }
+        },
+        "deidentify": { "type": "boolean", "required": false, "default": false }
+      },
+      "errors": [
+        [401, "invalid_token"], [403, "forbidden_source"], [429, "busy"], [408, "body_timeout"],
+        [413, "body_too_large"], [422, "invalid_body"], [410, "request_closed"], [429, "call_limit"],
+        [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
+        [400, "bad_image"], [400, "image_too_large"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
+      ]
+    }
+  },
+  "llm": {
+    "models": ["gpt-5.6-luna"],
+    "default_model": "gpt-5.6-luna",
+    "max_output_tokens": 4000,
+    "min_output_tokens": 16,
+    "max_input_chars": 60000
+  },
+  "ocr": {
+    "max_images": 4,
+    "max_image_bytes": 5242880,
+    "mimes": ["image/png", "image/jpeg"],
+    "batch_timeout_sec": 120,
+    "page_cap_usd": 0.005808
+  },
+  "prices": {
+    "llm": { "gpt-5.6-luna": { "input_per_mtok": 0.2, "cached_per_mtok": 0.02, "output_per_mtok": 1.2 } },
+    "search_per_call": 0.005,
+    "places_per_call": 0.032,
+    "fetch_per_call": 0,
+    "local_mock": { "llm_usd": 0.001, "ocr_page_usd": 0.005808 }
+  },
+  "manifest": {
+    "name_re": "[a-z][a-z0-9_]{2,63}",
+    "semver_re": "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)",
+    "path_re": "/[A-Za-z0-9_\\-./{}:]*",
+    "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],
+    "kinds": ["read", "write", "paid"],
+    "conn_kinds": ["gsheets", "gdrive", "gmail", "gcal", "line"],
+    "network_allow": { "max": 50, "label_re": "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", "max_len": 253, "min_labels": 2 },
+    "short_desc_max": 40,
+    "pain_max": 50,
+    "shell_re": "(0|[1-9]\\d{0,5})",
+    "domains": {
+      "生產與營運": ["生產與品質", "採購與庫存", "訂單與交期", "服務交付與專案"],
+      "行銷、業務與客服": ["潛客開發與名單", "詢報價與成交", "客服與售後", "內容產製", "行銷投放與成效", "電商與通路營運"],
+      "知識與人資": ["人資與培訓", "企業知識庫與 SOP", "薪資與人事行政"],
+      "研發與策略": ["產品與服務開發", "策略規劃與目標展開", "商業模式與新事業評估"],
+      "財務與經營分析": ["財務與現金流", "經營儀表與異常偵測"],
+      "法遵、資安與永續": ["法規遵循與合約", "資安與個資保護", "ESG 與能源管理", "智慧財產"],
+      "辦公與行政": ["表單與跨系統流程", "會議與資料整理", "文書與溝通生成", "總務與資產"]
+    }
+  }
+}

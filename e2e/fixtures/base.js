@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url'
 
 export { expect }
 
+// 預設餘額 US$10；平台換算 1 美元 = 32（台幣匯率）× 2（加成）= 64 點；標題列照平台 Header 顯示「點數餘額 」＋小數 1 位
+export const START_POINTS = `點數餘額 ${(10 * 32 * 2).toFixed(1)}`
+
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PORTS = [5170, 5171, 5172]
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -74,12 +77,24 @@ async function killGroup(h, signal = 'SIGINT') {
   await Promise.race([h.done, sleep(2_000)])
 }
 
+// 使用者本機才有的檔（真金鑰、帳本、本機設定）：任何層級都不進測試副本，也不留在副本裡
+// （rsync --delete 會保護被 exclude 的目的端檔案，所以 resetWork 要自己清）
+export const LOCAL_ONLY = ['cap.local.env', 'aiop.local.json', '.aiop-data', 'env.local']
+
+function purgeLocalOnly(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name)
+    if (LOCAL_ONLY.includes(e.name)) fs.rmSync(p, { recursive: true, force: true })
+    else if (e.isDirectory() && e.name !== 'node_modules' && e.name !== '.venv') purgeLocalOnly(p)
+  }
+}
+
 function rsyncInto(dest) {
   const r = spawnSync(
     'rsync',
     ['-a', '--delete', '--exclude=node_modules', '--exclude=/e2e', '--exclude=.git', '--exclude=test-results',
       '--exclude=playwright-report', '--exclude=playwright.config.mjs', '--exclude=.venv', '--exclude=dist',
-      '--exclude=.aiop/', '--exclude=__pycache__', `${SRC}/`, `${dest}/`],
+      '--exclude=.aiop/', '--exclude=__pycache__', ...LOCAL_ONLY.map((n) => `--exclude=${n}`), `${SRC}/`, `${dest}/`],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   )
   if (r.status !== 0) throw new Error('rsync 失敗：' + r.stderr)
@@ -91,8 +106,8 @@ function resetWork(dest) {
   for (const n of fs.readdirSync(dest)) {
     if (!keep.has(n) && n !== 'node_modules') fs.rmSync(path.join(dest, n), { recursive: true, force: true })
   }
-  fs.rmSync(path.join(dest, 'daily_note/.aiop-data'), { recursive: true, force: true })
   rsyncInto(dest)
+  purgeLocalOnly(dest)
 }
 
 export function startProc(cwd, args, extraEnv = {}) {
@@ -140,6 +155,7 @@ export const test = base.extend({
     async ({}, use) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aiop-e2e-'))
       rsyncInto(dir)
+      purgeLocalOnly(dir)
       const h = startProc(dir, ['preview', '--', 'daily_note'])
       try {
         await waitOut(h, /http:\/\/localhost:5170\//, 240_000)

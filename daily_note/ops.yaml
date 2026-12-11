@@ -3,4 +3,6 @@ endpoints:
   - { method: GET,  path: /notes,   kind: read }
   - { method: GET,  path: /note,    kind: read }
   - { method: PUT,  path: /note,    kind: write }
-  - { method: POST, path: /summary, kind: paid, est_usd: 0.01 }
+  # cap_est_usd：最大輸入 60000 字（input＋instructions 上限）、max_output_tokens 1000 的 llm 單次上限估價：
+  # 60000×0.2/1e6 + 1000×1.2/1e6 = 0.0132
+  - { method: POST, path: /summary, kind: paid, est_usd: 0.01, cap_est_usd: 0.0132 }

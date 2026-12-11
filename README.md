@@ -7,12 +7,12 @@
 
 ## 需求
 
-- 支援 macOS／Linux;Windows 請在 WSL 裡使用
+- 已驗證：macOS（arm64／amd64）。Linux 沒有實測；Windows 請在 WSL 裡使用
 - Node.js 22 以上
 - Python 3.13（指令需為 `python3.13`）。沒有的話：
   - macOS：`brew install python@3.13`
   - 或用 uv：`uv python install 3.13`
-- 不需要 docker
+- 平常不需要 docker；只有 `npm run preview:docker`（驗證對外連線限制）才需要 Docker Desktop 或 Docker Engine
 
 ## 快速開始
 
@@ -28,18 +28,18 @@ npm run preview -- daily_note
 
 ### 想試「整理摘要」
 
-「整理摘要」會呼叫 OpenAI，需要金鑰。在 `daily_note/env.local` 填：
+「整理摘要」走平台能力 `/cap/llm`，項目本身不放金鑰。要在本機真的跑出摘要，在 `daily_note/cap.local.env` 填：
 
 ```
 OPENAI_API_KEY=你的金鑰
 ```
 
-`env.local` 只在你的電腦上使用，不會進 git、也不會被打包。沒填時啟動會提醒你，按「整理摘要」只會顯示暫時無法使用、不扣點。
+`cap.local.env` 只有預覽閘道會讀，不會進 git、也不會被打包。沒填時按「整理摘要」會回 503（暫時無法使用）、不扣點。
 
 ### 畫面上的「鎖定狀態」
 
-標題列的「鎖定狀態」按鈕是在模擬平台的鎖定：點數不足等情況下，項目頁面會被平台鎖住。
-切成「開」可以看你的頁面在鎖定時是否正確停用按鈕，切回「關」恢復。
+`locked` 是文件定義的「停用操作」狀態，平台目前不會傳 `true`；點數不足時平台一律回 `402`，頁面要自己處理 `402`。
+標題列的「鎖定狀態」按鈕只是讓你檢查頁面在 `locked` 時的樣子：切成「開」看按鈕是否正確停用，切回「關」恢復。
 
 ## 做自己的項目
 
@@ -48,7 +48,7 @@ npm run new -- my_first_tool
 npm run preview -- my_first_tool
 ```
 
-`npm run new` 會把 `daily_note/` 複製成 `my_first_tool/`（不含 `.venv`、`node_modules`、`dist`、`env.local`、隱藏檔、zip），並把複製出來的文字檔裡出現的 `daily_note` 全部換成你的代號（二進位檔，例如截圖，原樣不動）。主要有：
+`npm run new` 會把 `daily_note/` 複製成 `my_first_tool/`（不含 `.venv`、`node_modules`、`dist`、`env.local`、`cap.local.env`、`aiop.local.json`、隱藏檔（含 `.aiop-data`）、zip），並把複製出來的文字檔裡出現的 `daily_note` 全部換成你的代號（二進位檔，例如截圖，原樣不動）。主要有：
 
 - `manifest.yaml` 的 `name`（`version` 同時重設為 `0.1.0`）
 - `ops.yaml` 的 `prefix`
@@ -99,20 +99,116 @@ npm run test -- <項目>
 npm run pack -- <項目>
 ```
 
-會在目前資料夾產出 `<name>-<version>.zip`，到 Hub 上傳即可。
-`node_modules`、`dist`、`env.local`（含大小寫變體）、隱藏檔等不會進 zip；含 `.pem`／`.key` 會直接拒絕打包。
+會在目前資料夾產出 `<name>-<version>.zip`，上傳到平台即可。打包前會先照平台上架的規則檢查，不符就用中文列出原因、不產 zip：
+
+- **必填**：`manifest.yaml`、`SKILL.md`、`ops.yaml`、`schemas/request.json`、`schemas/response.json`、`backend/router.py`、`frontend/Page.tsx`、`frontend/api.ts`、`frontend/package.json`、`frontend/package-lock.json`、`docs/使用者說明.md`，以及 `tests/`、`docs/screenshots/` 底下至少各一個檔案。`version` 不是 `1.0.0` 時，還要有 `CHANGELOG.md`。`backend/requirements.txt` 也是必填：平台上傳後會用它安裝套件並跑測試，缺檔上架掃描就失敗（沒有第三方套件就放一個空檔或只有英文註解的檔；平台不收非 ASCII 字元，連註解也不行）。
+- **`frontend/package.json` 必須列出**（`dependencies` 或 `devDependencies` 任一處）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`tailwindcss`、`@tailwindcss/vite`。
+- **不能放**：`.env*`（變數名稱請寫在 `env.example`）、`.pem`、符號連結、最上層的 `data/` 資料夾、編譯過的二進位檔（`.exe`、`.so`、`.pyc`、`.whl`、`.wasm` 等副檔名，或檔案開頭是 ELF、Windows 執行檔、Mach-O、Java class、WebAssembly 的檔案）、`.npmrc`、`yarn.lock`、`npm-shrinkwrap.json` 等會改變套件來源的設定檔、檔名含反斜線或以 `C:` 這類磁碟代號開頭的檔案。
+- **平台要能掃描每個檔案**：除了圖檔、字型、壓縮檔等（`.png`、`.jpg`、`.gif`、`.webp`、`.ico`、`.pdf`、`.zip`、`.gz`、`.woff`、`.woff2`、`.ttf`、`.otf` 這類副檔名）以外，單一檔案不能超過 1MB，內容也不能含 NUL 字元（例如 `.coverage`、資料庫檔），否則打包會報錯並指出檔名。
+- **套件來源只能走官方 registry**：`frontend/package-lock.json` 每個套件的 `resolved` 都要以 `https://registry.npmjs.org/` 開頭；`frontend/package.json` 的相依不能寫 git、file、http 規格或 `user/repo` 簡寫。
+- **`.key` 檔**：平台不會因為副檔名擋下它，所以打包只警告；但內容如果含 `-----BEGIN … PRIVATE KEY-----`，平台的金鑰掃描仍會判失敗。
+- **`manifest.yaml`、`ops.yaml`**：照上架時的欄位規則檢查（與 `npm run preview` 啟動時相同）。
+- **`backend/requirements.txt`**：每行只能是 `套件名` 或 `套件名[extras]` 加版本條件（例如 `requests>=2.31,<3`）。選項（`-r`、`--index-url`…）、網址、環境標記（`;`）、續行、非 ASCII 字元（含註解）、超過 1MiB 都不收。
+- **大小**：zip 不超過 50MB（平台部署時從上架平台下載的上限；上傳端雖放寬到 64MB，以較嚴的 50MB 為準）；檔案數最多 4096 個（檔案加資料夾合計不超過 5000）；單一檔案不超過 64MB；解壓後總計不超過 256MB；每個檔案的壓縮比不超過 100。
+
+不會進 zip 的：`node_modules`、`dist`、`__pycache__`、`.git`、`.venv`、`.aiop`、`.aiop-data`、`.DS_Store` 與工具快取（`.pytest_cache`、`.mypy_cache`、`.ruff_cache`）、`env.local`、`cap.local.env`、`aiop.local.json`（含大小寫變體）、`*.zip`。其他以 `.` 開頭的檔案（例如 `.gitignore`）會照常打包。
+
+## 平台能力（cap）在本機
+
+項目後端要用平台能力（搜尋、抓網頁、LLM、OCR、地點）時，一律打 `${AIP_CALLBACK_URL}/cap/<kind>`，`<kind>` 是 `search`、`fetch`、`llm`、`ocr`、`places`，並帶這次請求的 `X-Aip-Callback-Token`（寫法同 KV）。本機預覽會在同一個閘道上提供這些端點，錯誤格式與處理順序照平台（錯誤一律 `{"error":"<code>"}`）。每個能力的欄位、上限與錯誤碼見 `aiop/capabilities.json`。
+
+| kind | 沒填金鑰 | 填了金鑰 | 金鑰變數 |
+|---|---|---|---|
+| `llm` | 回 503 `unavailable`，終端機提示要填哪個變數（本機不提供假文字） | 轉到 OpenAI；可用 `OPENAI_BASE_URL` 指到相容服務 | `OPENAI_API_KEY`、`OPENAI_BASE_URL` |
+| `ocr` | 固定的假文字（每頁一段） | 用同一把 OpenAI 金鑰辨識 | `OPENAI_API_KEY` |
+| `search` | 固定的假結果 | 打 Brave | `BRAVE_API_KEY` |
+| `places` | 固定的假結果 | 打 Google Places | `GOOGLE_PLACES_API_KEY` |
+| `fetch` | 本機真的去抓（大小、逾時、內網位址的限制同平台） | — | — |
+
+金鑰填在 `<項目>/cap.local.env`（一行一個 `名稱=值`）。這個檔只有預覽閘道會讀，**不會**進項目後端的環境變數、不會被打包、已列 `.gitignore`：平台上的項目也拿不到平台金鑰，所以不要把這些金鑰放進 `env.local`，也不要在項目程式裡直接呼叫 OpenAI。
+
+規則和平台一樣，金鑰再能用也繞不過去：
+- `llm` 只能用 `aiop/capabilities.json` 列出的模型，其他模型回 400 `model_not_allowed`。
+- 不接受 `temperature` 與未知欄位，回 422 `invalid_body`。
+- 每次請求的 `fetch`／`search` 等有呼叫次數上限，超過回 429 `call_limit`。
+
+`daily_note` 的「整理摘要」走 `/cap/llm`，金鑰放 `<項目>/cap.local.env`；沒有金鑰時 `/cap/llm` 回 503。自己的項目也請這樣做，不要在項目程式裡自帶金鑰。
+
+## 點數模擬
+
+本機有一本帳，行為對齊平台的扣點規則。設定放在 `<項目>/aiop.local.json`（不會被打包、已列 `.gitignore`），沒寫的欄位用預設值：
+
+```json
+{ "mid": "1", "staffid": "1", "companyAdmin": false, "balanceUsd": 10, "testMid": false }
+```
+
+| 欄位 | 預設 | 說明 |
+|---|---|---|
+| `mid`、`staffid` | `"1"`、`"1"` | 後端收到的 `X-Aip-Mid`、`X-Aip-Staffid` |
+| `companyAdmin` | `false` | 後端收到的 `X-Aip-Company-Admin` 是 `1` 還是 `0` |
+| `balanceUsd` | `10` | 起始餘額（美元）。改這個數字等於重新充值 |
+| `testMid` | `false` | 模擬測試帳號：每日上限改用較低的測試上限（見 `aiop/capabilities.json` 的 `limits`） |
+
+- `ops.yaml` 的 `kind: paid` 端點，每次請求先依 `est_usd`（加上該端點在 `ops.yaml` 的 `cap_est_usd`）預扣；餘額不足回 `402`，內容 `{"detail":{"reason":"insufficient_points",...}}`。同一個使用者同時送第二個 paid 請求回 `429 paid_in_flight`。
+- 結算：項目回 2xx 才收 `est_usd`；平台能力（cap）的實際費用照扣，即使項目最後回了 4xx 或逾時。請求結束時還沒做完的 cap 呼叫，等 10 秒後取消，使用者收到 503，已記的費用照扣。
+- 帳本存在 `<項目>/.aiop-data/ledger.json`（每日累計以 Asia/Taipei 換日）；想重設就刪掉它。
+- 標題列顯示「點數餘額 640.0」這樣的帳本餘額（1 美元＝64 點，與平台相同的換算；預設 US$10＝640.0，小數 1 位）。和平台一樣，進行中的預扣不會讓數字下降；只有項目頁的**寫入請求成功**（非 GET／HEAD 且回 2xx）之後才重新讀取，所以扣點後數字才變。右上的「本次」文字在每個 paid 請求結束後（含被擋下）更新，「本次扣點：US$x（項目 y＋平台能力 z）」只代表**這個頁面最近一次** paid 請求：剛載入或重新整理時不顯示；被擋下（點數不足、已有計費工作進行中）顯示「本次未扣點（原因）」；能力費是上限估價時會加註。終端機每個 paid 請求印一行 `[點數] …`：方法與路徑、本次扣點與分項、項目費收了沒、結算後餘額；被 402／429 擋下的 paid 請求也會印（寫明原因）。read 請求不印。
+- 點數不足時本機和平台一樣回 `402`，不會鎖定頁面。
+- 費用是模擬值：沒填金鑰時 cap 用 `aiop/capabilities.json` 的假單價；填了金鑰用上游回報的用量乘單價表。真實扣點以平台為準。
+
+## Docker 模式
+
+```bash
+npm run preview:docker -- <項目>
+```
+
+閘道與畫面照常跑在你的電腦上，**項目後端改在容器裡跑**，用來驗證上平台之後的限制：
+
+- 容器限制同平台：唯讀檔案系統（只有 `/tmp` 可寫、64MB、不可執行）、丟掉所有 capability、非 root 使用者、256MB 記憶體、0.5 顆 CPU、最多 64 個行程。
+- 對外連線只通 manifest `network.allow` 列的網域，而且要完全相符；不能連 IP 位址、內網位址；沒宣告的網域會被擋。**平台出站只放行 HTTPS（CONNECT 到 :443）**：`http://` 或非 443 埠的連線在平台會被擋，本機 docker 模式同樣擋。這是本機最接近平台的外連檢查。
+- 前端也在容器裡建置（`node:22` 映像：`npm ci --ignore-scripts`、`vite build`，上限 300 秒、`dist` 上限 20MB；非 root、唯讀根、896MB 記憶體），和平台建置步驟相同。差別：平台的建置網路只通 npm registry，本機做不到，沿用 Docker 預設網路。
+- 後端的回呼（KV、cap）經過閘道內建的 proxy 回到閘道。
+- 第一次會建映像，要幾分鐘；沒有 Docker 或 Docker 沒啟動會直接報錯，不會退回一般模式。
+- 驗 x86 映像可設 `AIOP_DOCKER_PLATFORM=linux/amd64`（或 `linux/arm64`）。
+- 已驗證：macOS（arm64／amd64）。Linux 沒有實測。
+
+`npm run preview` 與 `npm run dev` 的後端是本機子進程，**不擋** `network.allow`（也不擋 `http://` 與非 443 埠，平台只放行 HTTPS 443），只在啟動時提醒；要驗外連請用 Docker 模式。
 
 ## 本機與平台的差異
 
 | 項目 | 本機（preview / dev） | 平台 |
 |---|---|---|
-| 連線標頭 `X-Aip-Conn-*` | 不會帶 | 依公司連線帶入 |
-| `network.allow` | 不會擋 | 依設定限制對外連線 |
-| 點數 | 假值（mid 1、staffid 1） | 真實帳號與點數 |
-| 鎖定狀態 | 外框按鈕模擬 | 由平台依點數等條件決定 |
+| 連線標頭 `X-Aip-Conn-*` | 不會帶（準備中，平台開放後本機才會跟進） | 依公司連線帶入（目前開放狀態見文件站〈目前開放狀態〉） |
+| `network.allow` | preview／dev 不會擋（含 `http://`、非 443 埠），只提醒；要驗證請用 `npm run preview:docker` | 依設定限制對外連線：主機名要完全相符，不收 IP、不通內網；只限 HTTPS 443（`http://` 或非 443 埠一律被擋） |
+| 點數 | 本機帳本：預設餘額 US$10，預扣、結算、不足回 402，規則對齊平台；費用為模擬值 | 真實帳號與點數 |
+| 身分（`X-Aip-Mid`、`X-Aip-Staffid`） | 預設 mid 1、staffid 1，可在 `aiop.local.json` 改 | 依登入者帶入 |
+| 回呼 token（`X-Aip-Callback-Token`） | 本機閘道簽發，5 分鐘有效、綁這次請求；cap 只在 paid 請求進行中收，之後回 410，缺或錯回 401 | 平台簽發，語意相同；另外會檢查呼叫來源，本機不模擬 |
+| 平台能力（`/cap/<kind>`） | 沒金鑰：search／places／ocr 回假資料、llm 回 503；有金鑰（`cap.local.env`）才打上游 | 平台提供，不需要也拿不到金鑰 |
+| manifest 與 `ops.yaml` 驗證 | 規則與上傳時相同：`manifest.yaml` 的 `display_name`、`domain`、`subdomain`、`short_desc`（40 字內）、`pain`（50 字內）、`vendor`、`contact`、`shell`（要加引號）、`network.allow`，以及 `ops.yaml` 的 `prefix`、`endpoints`（`est_usd` 不能寫空值、`conn` 不能是空清單、`cap_est_usd` 寫空值視同沒寫、`google_scopes` 不能有空字串）。不符就在啟動前報中文錯誤並指出欄位。另外本機多一條：資料夾名稱必須等於 `name` | 上傳時驗證，沒有資料夾名稱這條 |
+| YAML 寫法 | 本機用自己的簡化解析器：支援檔首 BOM、清單項與 key 同縮排（`endpoints:` 下一行直接 `- method: GET`）、多行的 `[ ... ]` 清單、區塊寫法。重複的 key、`---` 後面接第二份文件，本機和平台一樣會拒絕；引號 key（`"name": x`）、整份多縮排一格、結尾的 `...` 都收；`{ }`／`[ ]` 裡面的值含 `{ } [ ]` 要加引號（平台也不收）。多行字串（`>`、`\|`）、頂層的 `{ ... }` 等寫法會明講「平台可接受，但本機預覽不支援」，請改成區塊寫法；anchor／alias 兩邊都不收 | 完整的 YAML 解析（不收 anchor／alias），檔案上限 64KB |
+| 沒有登記的路由 | `ops.yaml` 沒登記的 API 一律回 `404`（`{"detail":{"reason":"not_found","message":"找不到這個項目"}}`），不會轉給後端；`HEAD`、`OPTIONS`、別的項目前綴、`/v1/vendor/<項目代號>` 少斜線、路徑含 `..` 或空段（`//`）也是同樣的 `404`；沒有 `ops.yaml` 時啟動會印警告、所有 `/v1/vendor` 請求都回 `404` | 同左；而且沒有 `ops.yaml` 的項目不會被收 |
+| 路徑參數 | `ops.yaml` 的 `path` 可寫 `{id}`（單段）、`{rest:path}`（可跨段）、`{n:int}`、`{x:float}`、`{u:uuid}`；用了其他型別或重複的參數名稱，平台會略過那條端點，本機同樣一律 `404` 並在啟動時印警告 | 同左 |
+| 轉給後端的請求標頭 | 瀏覽器帶的標頭原樣轉給後端，除了：`Cookie`、`Authorization`、`Host`、`Content-Length`、`Accept-Encoding`（一律改 `identity`）、`Connection` 等逐跳標頭（含 `Connection` 點名的欄位）、`X-Aip-*`（平台自己會補的）與其他平台保留的內部標頭。另外，本機外框自己加的 `X-Aiop-Frame` 只用來擋跨站請求，也不會轉給後端（平台的外框沒有這個標頭） | 同左 |
+| 後端回應標頭 | 只留 `Content-Type`、`Content-Disposition`、`ETag`、`Last-Modified`、`Location`；`Location` 只能是本項目 `/v1/vendor/<項目代號>/` 底下的路徑（不能重複、不能是絕對網址、不能用 `..`），否則整個回應換成 `502`（內容 `{"detail":"服務暫時無法使用"}`）。送給項目頁（iframe）的仍只有 `Content-Type`、`Content-Disposition` | 同左 |
+| 鎖定狀態 | 外框按鈕手動模擬 | 目前一律不鎖定（點數不足只回 `402`） |
+| 檔案系統 | 子進程模式（preview／dev）下後端可以讀寫整台機器 | 只有 `/app/backend` 唯讀、`/tmp` 可寫（64MB、不可執行）；docker 模式與平台相同 |
 | KV 儲存 | 存在 `<項目>/.aiop-data/kv.json` | 平台儲存 |
 | 請求內容上限 | 256KB（與平台相同） | 256KB |
-| 環境變數 | 放在 `<項目>/env.local`（不要 commit、不會被打包） | 由平台設定 |
+| 公司管理員標頭 `X-Aip-Company-Admin` | 預設 `0`；在 `<項目>/aiop.local.json` 寫 `{"companyAdmin": true}` 改成 `1`（不會被打包、已列 .gitignore） | 依登入者是否為公司管理員帶 `1`／`0` |
+| 請求逾時 | 一般 60 秒；端點在 `ops.yaml` 有 `cap_est_usd` 時 150 秒（與平台相同）。`llm` 的上游呼叫只受這個時限約束（另有 600 秒的保險上限），不會比它更早逾時 | 同左 |
+| 項目頁等回應的時限 | 外框替項目頁發出的請求，從送出到讀完回應最多等 280 秒，逾時回 `504`（其他失敗回 `502`，錯誤碼都是 `frame_fetch_failed`） | 同左 |
+| llm／ocr 連線逾時 | 只能辨識 undici 自己的連線逾時（llm 不扣、ocr 該頁不扣；ocr 回 502 upstream）；整體時限在連線階段觸發時仍照扣上限 | 連線／連線池逾時（請求沒送出）不扣上限，讀寫逾時才照扣 |
+| 環境變數 | 放在 `<項目>/env.local`（不要 commit、不會被打包）。規則與平台部署相同，三種模式（preview、dev、docker）一致：名稱要大寫英數底線、開頭是大寫字母、最長 64 字元；不能用保留名稱（`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`PATH`、`HOME`、`TMPDIR`、`GODEBUG`、`GOGC`、`GOMAXPROCS`、`GOMEMLIMIT`）或開頭為 `AIP_`、`PYTHON`、`DOCKER_`、`LD_`、`XDG_`、`SSL_` 的名稱（另有一個平台內部前綴，違規時錯誤訊息會列出完整清單）；值不能含 NUL、單一值最多 4096 字元、全部合計最多 64KB。違規就在啟動前報中文錯誤並停止 | 由平台設定；違規會部署失敗 |
+| `backend/requirements.txt` | 缺檔不影響本機預覽，但 `npm run pack` 會報缺少必填檔案。啟動時先照平台規則檢查（見上方〈打包與上傳〉），不符就報中文錯誤並指出行號，不安裝；通過後只裝有 wheel 的套件 | 必填（上傳後掃描用它安裝套件並跑測試，缺檔掃描失敗；`npm run pack` 也會擋）；平台不收的寫法會讓部署失敗 |
+| 工具頁靜態檔（preview） | 工具頁靜態檔只接受 `GET`，其他方法（含 `HEAD`）一律回 `405`。`npm run preview` 只提供 `.html`、`.js`、`.mjs`、`.css`、`.json`、`.svg`、`.png`、`.jpg`、`.webp`、`.woff2`、`.ico`，其他副檔名（例如 `.jpeg`、`.gif`、`.woff`、`.txt`、`.map`）回 `404`；單檔超過 50MB 也是 `404`。建置後 `dist` 合計超過 20MB 就報中文錯誤並停止。`npm run dev`（vite 開發伺服器）不受這些限制，限制較平台寬鬆（畫面上有黃色提示條） | 同 preview，限制相同 |
+| 閘道自己產生的錯誤 | 後端連不上、回應被拒收（回應超過 10MB、內容有壓縮編碼）回 `502` `{"detail":"服務暫時無法使用"}`；逾時回 `504` `{"detail":"服務回應逾時"}`；路徑含反斜線等不合規字元，回上方〈沒有登記的路由〉同樣的 `404` | 同左 |
+
+### KV 的 scope 與版本（本機行為與平台相同）
+
+- `?scope=` 省略或 `staff`＝個人範圍（每位員工各一份，上限 1000 筆）；`company`＝公司共用範圍（同公司所有員工共用，上限 5000 筆）；其他值回 400 `bad_scope`。
+- GET 200 與 PUT 204 會回 `ETag: "<ver>"`，每次寫入 ver +1；刪掉再重建不會重用舊 ver。
+- PUT／DELETE 可帶 `If-Match`（`*`、`"N"` 或 `N`）：版本不符或值不存在回 409 `version_conflict`；PUT 可帶 `If-None-Match: *`（值已存在回 409）。格式不對回 400 `bad_if_match`。
+- 公司範圍只有公司管理員該寫：後端從請求標頭 `X-Aip-Company-Admin`（`1`／`0`）判斷，要自己檢查。本機預設 `0`，要測管理員身分就在 `aiop.local.json` 設 `companyAdmin: true`。
 
 ## 跑端對端測試
 
@@ -133,6 +229,7 @@ npm run e2e
   `AIOP_PORT=15170 AIOP_BACKEND_PORT=15172 npm run preview -- daily_note`（dev 的 5171 被占用時，請先關掉占用的程式）。
 - **資料夾名與 manifest 的 name 不同**：把資料夾改名，或改 `manifest.yaml` 的 `name`，兩者要相同。
 - **啟動時提醒 `env.example` 列了某變數但 `env.local` 沒填**：到 `<項目>/env.local` 補上 `KEY=值`；用到它的功能在本機沒填就會失敗。
+- **啟動時報「env.local 不符平台規則」**：照訊息改變數名稱或值（規則見〈本機與平台的差異〉的「環境變數」）；平台部署會用同一組規則擋下。
 - **dev 畫面空白**：看終端機的錯誤訊息（例如語法錯誤），修正後會自動更新。
 - **畫面無法隨視窗縮小**：`Page.tsx` 最外層不要用 `min-h-screen`，項目畫面是放在 iframe 內，會讓 iframe 縮不回去。
 

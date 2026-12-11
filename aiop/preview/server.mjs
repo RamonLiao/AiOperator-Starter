@@ -7,16 +7,18 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { VENDOR_PAGE_HEADERS } from '../frame-guard.mjs';
-import { VENDOR_FORCED_HEADERS } from './gateway.mjs';
+import { usdToPoints } from './ledger.mjs';
+import { VENDOR_FORCED_HEADERS, gateErr } from './gateway.mjs';
+import { PAGE_EXTS, PAGE_FILE_MAX } from './platform-rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const INJECT_DIR = path.join(HERE, '..', 'inject');
 
+// preview 模式只服務平台會服務的副檔名（其餘 404）；dev 模式走 vite dev server，不經這裡
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon',
-  '.woff': 'font/woff', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json',
+  '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
 };
 
 function send(res, status, headers, body) {
@@ -24,26 +26,39 @@ function send(res, status, headers, body) {
   res.end(body);
 }
 
+// 平台的頁面服務（vendor-pages）：404 一律 {"detail":"找不到頁面"}＋no-store；HEAD 等非 GET 回 405 {"detail":"不支援的方法"}＋allow: GET
+const JSON_CT = { 'content-type': 'application/json' };
+const pageNotFound = (res) => send(res, 404, { ...VENDOR_PAGE_HEADERS, ...JSON_CT, 'cache-control': 'no-store' }, '{"detail":"找不到頁面"}');
+
 function serveDist(req, res, rel, distDir) {
-  const h = { ...VENDOR_PAGE_HEADERS };
-  if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { ...h, 'content-type': 'text/plain; charset=utf-8' }, 'Method Not Allowed');
-  const notFound = () => send(res, 404, { ...h, 'content-type': 'text/plain; charset=utf-8' }, 'Not Found');
+  if (req.method !== 'GET') return send(res, 405, { ...VENDOR_PAGE_HEADERS, ...JSON_CT, allow: 'GET' }, '{"detail":"不支援的方法"}');
+  const notFound = () => pageNotFound(res);
   let p;
   try { p = decodeURIComponent(rel); } catch (e) { return notFound(); }
-  // 縱深防禦：下面 realpath＋startsWith 才是主防線，這裡先擋掉含 .. 的路徑（path.join 會把 foo/..%2fa.js 正規化成 a.js）
-  if (p.includes('\0') || p.includes('\\') || p.split('/').includes('..')) return notFound();
-  if (p === '' || p.endsWith('/')) p += 'index.html';
+  // 同平台 _bad_path：空路徑、開頭 /、反斜線、NUL、空段／.／..（含結尾 /）一律 404。
+  // 縱深防禦：下面 realpath＋startsWith 才是主防線（path.join 會把 foo/..%2fa.js 正規化成 a.js）
+  if (p === '' || p.startsWith('/') || p.includes('\0') || p.includes('\\') || p.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return notFound();
+  // content-type 看請求路徑的副檔名（同平台），不是解析後的實際檔名
+  const ctype = MIME[path.extname(p).toLowerCase()];
+  if (!PAGE_EXTS.includes(path.extname(p).toLowerCase()) || ctype === undefined) return notFound();
   let real;
   try {
     const root = fs.realpathSync(distDir);
-    real = fs.realpathSync(path.join(root, p));
+    // 平台部署只複製一般檔與資料夾、略過 symlink：路徑上任何一段是 symlink 都當不存在
+    let cur = root;
+    for (const seg of p.split('/')) {
+      cur = path.join(cur, seg);
+      if (fs.lstatSync(cur).isSymbolicLink()) return notFound();
+    }
+    real = fs.realpathSync(cur);
     if (!real.startsWith(root + path.sep)) return notFound();
-    if (!fs.statSync(real).isFile()) return notFound();
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > PAGE_FILE_MAX) return notFound();
   } catch (e) { return notFound(); }
   let data;
   try { data = fs.readFileSync(real); } catch (e) { return notFound(); }
-  res.writeHead(200, { ...h, 'content-type': MIME[path.extname(real).toLowerCase()] ?? 'application/octet-stream', 'content-length': data.length });
-  res.end(req.method === 'HEAD' ? undefined : data);
+  res.writeHead(200, { ...VENDOR_PAGE_HEADERS, 'content-type': ctype, 'content-length': data.length });
+  res.end(data);
 }
 
 // dev 的頁面路徑每次啟動隨機（別的網站猜不到就讀不到 vite 的原始碼）
@@ -56,10 +71,10 @@ const HOSTS = (port) => [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port
 // 回傳尚未 listen 的 http.Server
 export function createPreviewServer({ item, version, mode, devPort = 5171, devBase = `/vendor-pages/${item}/dev/`, distDir, gateway }) {
   const cfg = {
-    item, mode, title: item, points: '1,000 點',
+    item, mode, title: item,
     iframeSrc: mode === 'dev'
       ? `http://localhost:${devPort}${devBase}`
-      : `/vendor-pages/${item}/${version}/`,
+      : `/vendor-pages/${item}/${version}/index.html`, // 平台的 iframe src 帶 index.html；根路徑與結尾斜線平台回 404
   };
   const frameHtml = fs.readFileSync(path.join(HERE, 'frame.html'), 'utf8')
     .replace('__AIOP_CFG__', JSON.stringify(cfg).replace(/</g, '\\u003c'));
@@ -78,6 +93,25 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
     if (pathname === '/' && req.method === 'GET') {
       return send(res, 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY' }, frameHtml);
     }
+    // frame 顯示用：最近一次 paid 結算明細（只在本機 127.0.0.1 服務；Origin 非外框自己 → 拒絕）
+    if (pathname === '/_aiop/ledger/last' && req.method === 'GET') {
+      const o = req.headers.origin;
+      if (o !== undefined && !HOSTS(port).some((h) => o === 'http://' + h)) {
+        return send(res, 403, { 'content-type': 'application/json' }, '{"error":"forbidden_origin"}');
+      }
+      return send(res, 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify(gateway.ledger.last()));
+    }
+    // 外框標題列用：目前點數、本頁最近一次 paid 請求的結果（seq 遞增；外框載入時記下起始 seq，之後 seq 變了才顯示「本次」）
+    if (pathname === '/_aiop/ledger/status' && req.method === 'GET') {
+      const o = req.headers.origin;
+      if (o !== undefined && !HOSTS(port).some((h) => o === 'http://' + h)) {
+        return send(res, 403, { 'content-type': 'application/json' }, '{"error":"forbidden_origin"}');
+      }
+      let points = null;
+      try { points = usdToPoints(gateway.ledger.balanceUsd()); } catch (e) { /* 帳本讀不到：外框不顯示點數 */ }
+      const oc = gateway.outcome ? gateway.outcome() : null;
+      return send(res, 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify({ points, seq: oc ? oc.seq : 0, outcome: oc }));
+    }
     if (pathname === '/_aiop/frame.js' && req.method === 'GET') return send(res, 200, JS, frameJs);
     if (pathname === '/_aiop/frame-guard.mjs' && req.method === 'GET') return send(res, 200, JS, guardJs);
     // 平台對 /v1/vendor/* 的所有回應（含錯誤）一律強制這組標頭；send() 的 writeHead 會合併 setHeader 的值
@@ -88,10 +122,12 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
       const o = req.headers.origin;
       const originOk = o === undefined || HOSTS(port).some((h) => o === 'http://' + h);
       if (!originOk || req.headers['x-aiop-frame'] !== '1') {
-        return send(res, 403, { 'content-type': 'application/json' }, '{"error":"forbidden_origin"}');
+        return gateErr(res, 'forbidden_request'); // 平台 gate：403 請從工具頁操作
       }
       return gateway.handleVendor(req, res);
     }
+    // 別的項目前綴、少斜線的 /v1/vendor/<項目>：平台 gate 一律回 JSON 404（同沒登記的路由），不是純文字
+    if (pathname.startsWith('/v1/vendor/')) return gateErr(res, 'not_found');
     if (pathname.startsWith('/_aiop/callback/')) {
       // 回呼是後端子進程打的，不會帶 Origin；瀏覽器發的一律拒絕
       if (req.headers.origin !== undefined) {
@@ -101,6 +137,7 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
     }
     const pre = `/vendor-pages/${item}/${version}/`;
     if (mode === 'preview' && pathname.startsWith(pre)) return serveDist(req, res, pathname.slice(pre.length), distDir);
+    if (mode === 'preview' && pathname.startsWith('/vendor-pages/')) return pageNotFound(res); // 版本不符等：平台同樣回頁面 404
     return send(res, 404, { 'content-type': 'text/plain; charset=utf-8' }, 'Not Found');
   };
   // 任何同步例外都只回 500，不得讓預覽進程崩潰（會孤立後端與 vite）

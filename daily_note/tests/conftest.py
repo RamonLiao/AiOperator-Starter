@@ -48,7 +48,7 @@ class FakeLLM:
         self.calls: list[str] = []
         self.error: Exception | None = None
 
-    async def __call__(self, text):
+    async def __call__(self, request, text):
         self.calls.append(text)
         if self.error:
             raise self.error

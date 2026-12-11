@@ -2,7 +2,7 @@
 // handleMessage 是純函式（依賴全由 deps 注入），方便不開瀏覽器測試。
 
 const enc = new TextEncoder();
-const FETCH_TIMEOUT_MS = 300000; // 同 bridge 的逾時量級；後端卡住時要釋放名額
+const FETCH_TIMEOUT_MS = 280000; // 整趟（送出＋讀完 body）時限：要比後端最壞的處理時間更長、又小於 bridge 的 300 秒；後端卡住時才釋放名額
 
 // 鎖定切換只改 hash：解鎖用 '#'（空 fragment），讓瀏覽器做同文件 fragment 導覽，不重新載入 iframe
 export function iframeSrcFor(base, locked) {
@@ -72,15 +72,63 @@ export async function handleMessage(event, deps) {
       work.catch(() => {}); // 逾時後它才失敗時不要變成 unhandled rejection
       const { res, headers, body } = await Promise.race([work, timeout]);
       reply(deps, msg.id, res.status, headers, body);
+      try { deps.onReply?.({ method: msg.method, ok: res.ok }); } catch (e) { /* 顯示用，不影響回應 */ }
     } finally {
       clearTimeout(timer);
     }
   } catch (e) {
-    errorReply(deps, msg.id, 502, 'frame_fetch_failed');
+    errorReply(deps, msg.id, e instanceof Error && e.message === 'timeout' ? 504 : 502, 'frame_fetch_failed'); // 逾時 504，其他失敗 502
   } finally {
     deps.inflight.n--;
   }
   return 'replied';
+}
+
+// 「本次扣點：US$x（項目 y＋平台能力 z）」；last 為 null（還沒有 paid 結算）→ 空字串
+const usd = (n) => 'US$' + String(Number(n.toFixed(6)));
+export function chargeText(last) {
+  if (!last || typeof last.chargedUsd !== 'number') return '';
+  return '本次扣點：' + usd(last.chargedUsd) + '（項目 ' + usd(last.estUsd) + '＋平台能力 ' + usd(last.capUsd) + '）';
+}
+
+// 外框「本次」文字：只描述本頁最近一次 paid 請求；outcome 為 null（本頁還沒有 paid 請求）→ 空字串
+const BLOCK_WHY = {
+  insufficient_points: '點數不足',
+  paid_in_flight: '已有計費工作進行中',
+  charge_unavailable: '暫時無法扣點',
+  payload_too_large: '資料太大',
+  pricing_missing: '暫時無法計算用量',
+};
+export function outcomeText(oc) {
+  if (!oc) return '';
+  if (oc.type === 'blocked') return '本次未扣點（' + (BLOCK_WHY[oc.reason] ?? '被擋下') + '）';
+  const last = oc.last;
+  if (!last || typeof last.chargedUsd !== 'number') return '';
+  if (oc.gate && last.chargedUsd === 0) return '本次未扣點（' + (BLOCK_WHY[oc.gate] ?? '結果未提供') + '）';
+  const t = chargeText(last);
+  return last.capEstimated ? t.replace(/）$/, '，能力費為估價）') : t;
+}
+
+// 標題列點數：照平台 Header 的呈現（「點數餘額 」＋ toFixed(位數)、無千分位、沒有單位字；位數預設 1）
+export function pointsText(points, decimals = 1) {
+  return typeof points === 'number' ? '點數餘額 ' + points.toFixed(decimals) : '';
+}
+
+// 是否顯示「本次」：載入時記下的 seq 沒變 → 這是上一場的結果，不顯示；baseSeq 還沒取得 → 不顯示
+export function shouldShow(baseSeq, seq) {
+  return baseSeq !== null && baseSeq !== undefined && seq !== baseSeq;
+}
+
+// 平台判定「寫入成功」：回應 ok 且方法不是 GET／HEAD→ 才重抓餘額
+export function isWriteOk(method, ok) {
+  const m = String(method).toUpperCase();
+  return ok === true && m !== 'GET' && m !== 'HEAD';
+}
+
+// 序號守衛：begin() 取號，只有最新一號的回應才算數（舊回應晚到不得蓋掉新值；平台餘額刷新同做法）
+export function createSeqGuard() {
+  let n = 0;
+  return { begin() { const mine = ++n; return () => mine === n; } };
 }
 
 async function boot() {
@@ -88,8 +136,30 @@ async function boot() {
   const cfg = JSON.parse(document.getElementById('aiop-cfg').textContent);
   const iframe = document.getElementById('vendor');
   document.getElementById('title').textContent = cfg.title;
-  document.getElementById('points').textContent = cfg.points;
   if (cfg.mode === 'dev') document.getElementById('devbanner').hidden = false;
+
+  const lastEl = document.getElementById('lastcharge');
+  const pointsEl = document.getElementById('points');
+  const getStatus = async () => {
+    try { const r = await fetch('/_aiop/ledger/status'); return r.ok ? await r.json() : null; } catch (e) { return null; }
+  };
+  // 序號守衛：舊回應晚到不得蓋掉新值（平台餘額刷新同做法）
+  const pointsGuard = createSeqGuard();
+  const outcomeGuard = createSeqGuard();
+  let baseSeq = null; // 載入時的 seq：之前的 paid 結果屬於上一場，不顯示
+  async function refreshPoints() {
+    const current = pointsGuard.begin();
+    const s = await getStatus();
+    if (s && current()) pointsEl.textContent = pointsText(s.points);
+  }
+  async function refreshOutcome() {
+    const current = outcomeGuard.begin();
+    const s = await getStatus();
+    if (!s || !current()) return;
+    if (baseSeq === null) baseSeq = s.seq;
+    lastEl.textContent = shouldShow(baseSeq, s.seq) ? outcomeText(s.outcome) : '';
+  }
+  await Promise.all([refreshPoints(), refreshOutcome()]); // 先記下起始 seq 再載入項目頁，避免漏掉第一個請求的結果
   iframe.src = cfg.iframeSrc;
 
   let locked = false;
@@ -113,8 +183,10 @@ async function boot() {
     post: (msg, transfer) => iframe.contentWindow.postMessage(msg, '*', transfer),
     setHeight: (h) => { iframe.style.height = Math.ceil(h) + 'px'; },
     warn: (m) => console.warn(m),
+    // 「本次」每次 paid 請求結束（含被擋）都更新；點數只在寫入成功後重抓（同平台：預扣不顯示、扣款後才變）
+    onReply: (r) => { refreshOutcome(); if (isWriteOk(r.method, r.ok)) refreshPoints(); },
   };
-  window.addEventListener('message', (ev) => { handleMessage(ev, deps); });
+  window.addEventListener('message', (ev) => { handleMessage(ev, deps).then(() => {}, () => {}); });
 }
 
 if (typeof document !== 'undefined') boot();
