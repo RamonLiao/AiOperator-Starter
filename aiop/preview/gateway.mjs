@@ -78,9 +78,12 @@ const err = (res, status, code) => json(res, status, { error: code });
 export const NOT_FOUND_MESSAGE = '找不到這個項目';
 export const UPSTREAM_MESSAGE = '服務暫時無法使用';
 export const TIMEOUT_MESSAGE = '服務回應逾時';
-// 平台 _conn_headers 的兩個 409（逐字）：ops.yaml 沒宣告 google_scopes／使用者沒連結 Google
+// 平台 _conn_headers 的 Google 類 409（逐字，全形逗號）：ops.yaml 沒宣告 google_scopes／宣告的範圍平台不開放／使用者沒連結 Google
 export const GOOGLE_NO_SCOPE_MESSAGE = '此項目未宣告 Google 權限';
+export const GOOGLE_SCOPE_NOT_ALLOWED_MESSAGE = '此項目要求的 Google 權限不開放';
 export const GOOGLE_NOT_LINKED_MESSAGE = '請先連結 Google';
+// 平台上會遇到、本機不會：本機預覽只有 aiop.local.json 的一個 conn.google，不可能有多個 Google 帳號，所以不接進流程
+export const GOOGLE_AMBIGUOUS_MESSAGE = 'Google 帳號連線有多個，請先在設定選擇要使用的帳號';
 export const GOOGLE_CONN_HEADER = 'x-aip-conn-google';
 
 // paid 請求的使用者層錯誤：格式與訊息逐字照平台 gate（{"detail":{"reason","message"}}）
@@ -223,8 +226,11 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   // 終端機診斷輸出（每個 paid 請求一行）；預設不輸出
   log = () => {},
   // Google 類 conn：token 來自 aiop.local.json 的 conn.google；googleScopes＝ops.yaml 的 google_scopes（空＝沒宣告）；
-  // notice 只收操作提示（不含 token），同一個閘道只提示一次
-  googleToken = undefined, googleScopes = [], googleKinds = caps.manifest.google_conn_kinds, notice = () => {} }) {
+  // notice 只收操作提示（不含 token），沒填 token、scope 不開放各自同一個閘道只提示一次；
+  // 白名單／簡寫補全規則同平台廠商代理（caps.manifest.google_scopes_allowed／google_scope_base／google_scope_short_re）
+  googleToken = undefined, googleScopes = [], googleKinds = caps.manifest.google_conn_kinds, notice = () => {},
+  googleAllowed = caps.manifest.google_scopes_allowed, googleScopeBase = caps.manifest.google_scope_base,
+  googleShortRe = caps.manifest.google_scope_short_re }) {
   const say = (m) => { try { log(m); } catch (e) { /* 診斷輸出不得影響請求 */ } };
   const tokens = createTokens({ now, ttlSec: caps.callback.token_ttl_sec });
   const capRouter = createCapRouter({ caps, tokens, registry, providers, ledger, now });
@@ -239,15 +245,29 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   let lastOutcome = null;
   const setOutcome = (o) => { outcomeSeq += 1; lastOutcome = { seq: outcomeSeq, ...o }; };
   let noticed = false;
-  const hasGoogleScopes = Array.isArray(googleScopes) && googleScopes.some((x) => typeof x === 'string' && x !== '');
-  // 端點 conn 含 Google 類 → 仿平台 _conn_headers 的判定；回 { detail }（409）、{ token } 或 null（不需要）。
-  // 與平台不完全相同：本機只檢查「google_scopes 非空」與「有沒有填 token」；不檢查 scope 是否在平台開放的範圍內
-  // （平台會回 409「此項目要求的 Google 權限不開放」），也不會把 token 縮到宣告的範圍（token 的實際範圍由開發者自己取得時決定）。
-  // 可用的 google_scopes 以文件站〈目前開放狀態〉為準。
+  let scopeNoticed = false;
+  // 同平台 _full_scope／_conn_headers：簡寫（drive.file）補 base、其餘原樣；去重排序後以空白相接再切開逐一比白名單
+  // （所以含空白的字串也照平台拆開比）；相接後是空字串＝沒宣告
+  const shortRe = new RegExp('^(?:' + googleShortRe + ')$');
+  const scopeParts = (Array.isArray(googleScopes) ? googleScopes : []).filter((x) => typeof x === 'string')
+    .map((x) => (shortRe.test(x) ? googleScopeBase + x : x));
+  const scopeJoined = [...new Set(scopeParts)].sort().join(' ');
+  const notAllowed = scopeJoined === '' ? [] : [...new Set(scopeJoined.split(' '))].filter((x) => !googleAllowed.includes(x));
+  // 端點 conn 含 Google 類 → 仿平台 _conn_headers 的判定（順序同平台：沒宣告 → scope 不開放 → 沒連結）；
+  // 回 { detail }（409）、{ token } 或 null（不需要）。
+  // 與平台仍有差異：本機不會把 token 縮到宣告的範圍（token 的實際範圍由開發者自己取得時決定）；
+  // 多個 Google 帳號的 409（GOOGLE_AMBIGUOUS_MESSAGE）只有平台會遇到。可用的 google_scopes 以文件站〈目前開放狀態〉為準。
   function googleConn(ep) {
     const conn = [].concat(ep.conn ?? []);
     if (!conn.some((k) => googleKinds.includes(k))) return null;
-    if (!hasGoogleScopes) return { detail: GOOGLE_NO_SCOPE_MESSAGE };
+    if (scopeJoined === '') return { detail: GOOGLE_NO_SCOPE_MESSAGE };
+    if (notAllowed.length) {
+      if (!scopeNoticed) {
+        scopeNoticed = true;
+        try { notice('ops.yaml 的 google_scopes 有平台不開放的範圍：' + notAllowed.slice(0, 5).map((x) => JSON.stringify(x.slice(0, 80))).join('、') + (notAllowed.length > 5 ? '…等 ' + notAllowed.length + ' 個' : '') + '；上平台會回 409，請改用開放的範圍，可用範圍見文件站〈目前開放狀態〉'); } catch (e) { /* 提示不得影響請求 */ }
+      }
+      return { detail: GOOGLE_SCOPE_NOT_ALLOWED_MESSAGE };
+    }
     if (!googleToken) {
       if (!noticed) {
         noticed = true;

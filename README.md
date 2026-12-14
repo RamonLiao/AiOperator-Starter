@@ -191,8 +191,9 @@ npm run pack -- <項目>
 - token 要自己取得；access token 約一小時過期，過期後換新的、改完存檔後重啟預覽。
 - 只收可見 ASCII（不可有空白、換行），最長 4096 字元；格式不對會在啟動前報錯（錯誤訊息不會印出內容）。
 - `aiop.local.json` 不會被打包、已列 `.gitignore`；token 不會出現在終端機輸出與回給瀏覽器的內容。
-- 沒填時端點回 409 `請先連結 Google`，終端機提示一次怎麼填。`conn: line` 本機不會帶標頭、也不擋。
-- 與平台的差異：本機只檢查 `google_scopes` 非空與有沒有填 token，**不會**檢查 scope 是否在平台開放的範圍內（平台會回 409 `此項目要求的 Google 權限不開放`），也不會把 token 縮到宣告的範圍。可用的 `google_scopes` 請查文件站〈目前開放狀態〉：https://testaierp.tw66.com.tw/documents/status.html
+- `google_scopes` 有平台不開放的範圍（簡寫與完整網址兩種寫法都會比對）時，端點回 409 `此項目要求的 Google 權限不開放`，終端機提示一次是哪幾個；這條排在 `請先連結 Google` 之前（沒填 token 也先回「不開放」）。
+- `conn.google` 沒填時端點回 409 `請先連結 Google`，終端機提示一次怎麼填。`conn: line` 本機不會帶標頭、也不擋。
+- 與平台的差異：本機**不會**把 token 縮到宣告的範圍；本機預覽只有 `conn.google` 一個帳號，「多個 Google 帳號」的 409 `Google 帳號連線有多個，請先在設定選擇要使用的帳號` 只有平台會遇到、本機不會。可用的 `google_scopes` 請查文件站〈目前開放狀態〉：https://testaierp.tw66.com.tw/documents/status.html
 
 ## Docker 模式
 
@@ -216,7 +217,7 @@ npm run preview:docker -- <項目>
 
 | 項目 | 本機（preview / dev） | 平台 |
 |---|---|---|
-| 連線標頭 `X-Aip-Conn-*` | Google（`conn` 含 `gsheets`、`gdrive`、`gmail`、`gcal`）：`aiop.local.json` 的 `conn.google` 有填才帶 `X-Aip-Conn-google`，沒填回 409 `請先連結 Google`（`ops.yaml` 沒寫 `google_scopes` 回 409 `此項目未宣告 Google 權限`），都不會轉給後端、不扣點；LINE：本機不帶。**判定不等於平台**：本機只檢查 `google_scopes` 非空與有沒有填 token，不檢查 scope 是否在平台開放的範圍內（平台會回 409 `此項目要求的 Google 權限不開放`），也不會把 token 縮到宣告的範圍；可用的 `google_scopes` 查文件站〈目前開放狀態〉 | 依公司連線帶入（目前開放狀態見文件站〈目前開放狀態〉） |
+| 連線標頭 `X-Aip-Conn-*` | Google（`conn` 含 `gsheets`、`gdrive`、`gmail`、`gcal`）：`aiop.local.json` 的 `conn.google` 有填才帶 `X-Aip-Conn-google`，沒填回 409 `請先連結 Google`，都不會轉給後端、不扣點；LINE：本機不帶。**判定與平台同序**：沒寫 `google_scopes` → 409 `此項目未宣告 Google 權限`；`google_scopes` 有平台不開放的範圍 → 409 `此項目要求的 Google 權限不開放`（先於「請先連結 Google」）；仍有的差異：本機不會把 token 縮到宣告的範圍，「多個 Google 帳號」的 409 `Google 帳號連線有多個，請先在設定選擇要使用的帳號` 只有平台會遇到、本機不會；可用的 `google_scopes` 查文件站〈目前開放狀態〉 | 依公司連線帶入（目前開放狀態見文件站〈目前開放狀態〉） |
 | `network.allow` | preview／dev 不會擋（含 `http://`、非 443 埠），只提醒；要驗證請用 `npm run preview:docker`（docker 模式與平台一樣，任一端點宣告 Google 類 `conn` 時自動放行四個 Google 主機，不必、也不要寫進 `network.allow`；LINE 本機不放行） | 依設定限制對外連線：主機名要完全相符，不收 IP、不通內網；只限 HTTPS 443（`http://` 或非 443 埠一律被擋） |
 | 點數 | 本機帳本：預設餘額 US$10，預扣、結算、不足回 402，規則對齊平台；費用為模擬值 | 真實帳號與點數 |
 | 身分（`X-Aip-Mid`、`X-Aip-Staffid`） | 預設 mid 1、staffid 1，可在 `aiop.local.json` 改 | 依登入者帶入 |

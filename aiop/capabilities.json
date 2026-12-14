@@ -151,6 +151,15 @@
     "conn_kinds": ["gsheets", "gdrive", "gmail", "gcal", "line"],
     "google_conn_kinds": ["gsheets", "gdrive", "gmail", "gcal"],
     "google_hosts": ["www.googleapis.com", "sheets.googleapis.com", "gmail.googleapis.com", "forms.googleapis.com"],
+    "google_scopes_allowed": [
+      "https://www.googleapis.com/auth/drive.file",
+      "https://www.googleapis.com/auth/spreadsheets",
+      "https://www.googleapis.com/auth/gmail.send",
+      "https://www.googleapis.com/auth/calendar.events",
+      "https://www.googleapis.com/auth/forms.body"
+    ],
+    "google_scope_base": "https://www.googleapis.com/auth/",
+    "google_scope_short_re": "[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*)*",
     "network_allow": { "max": 50, "label_re": "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", "max_len": 253, "min_labels": 2 },
     "short_desc_max": 40,
     "pain_max": 50,
