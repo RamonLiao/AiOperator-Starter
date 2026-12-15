@@ -109,9 +109,9 @@ export function outcomeText(oc) {
   return last.capEstimated ? t.replace(/）$/, '，能力費為估價）') : t;
 }
 
-// 標題列點數：照平台 Header 的呈現（「點數餘額 」＋ toFixed(位數)、無千分位、沒有單位字；位數預設 1）
-export function pointsText(points, decimals = 1) {
-  return typeof points === 'number' ? '點數餘額 ' + points.toFixed(decimals) : '';
+// 標題列餘額：本機預覽一律用美元（與用量 API 的 leftusd 同單位）；正式平台顯示的是點數，換算由平台處理
+export function balanceText(balanceUsd) {
+  return typeof balanceUsd === 'number' ? '可用餘額 ' + usd(balanceUsd) : '';
 }
 
 // 是否顯示「本次」：載入時記下的 seq 沒變 → 這是上一場的結果，不顯示；baseSeq 還沒取得 → 不顯示
@@ -150,7 +150,7 @@ async function boot() {
   async function refreshPoints() {
     const current = pointsGuard.begin();
     const s = await getStatus();
-    if (s && current()) pointsEl.textContent = pointsText(s.points);
+    if (s && current()) pointsEl.textContent = balanceText(s.balanceUsd);
   }
   async function refreshOutcome() {
     const current = outcomeGuard.begin();

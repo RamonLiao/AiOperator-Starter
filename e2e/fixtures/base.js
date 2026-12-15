@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url'
 
 export { expect }
 
-// 預設餘額 US$10；平台換算 1 美元 = 32（台幣匯率）× 2（加成）= 64 點；標題列照平台 Header 顯示「點數餘額 」＋小數 1 位
-export const START_POINTS = `點數餘額 ${(10 * 32 * 2).toFixed(1)}`
+// 預設餘額 US$10；本機預覽的餘額只用美元顯示
+export const START_BALANCE = '可用餘額 US$10'
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PORTS = [5170, 5171, 5172]

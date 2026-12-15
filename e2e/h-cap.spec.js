@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { test, expect, START_POINTS } from './fixtures/base.js'
+import { test, expect, START_BALANCE } from './fixtures/base.js'
 import { startFakeLlm, writeLocalConfig } from './fixtures/fake-llm.js'
 
 const NOTE = 'e2e 的記事'
@@ -41,7 +41,7 @@ test.describe('H 平台能力與扣點', () => {
     await summarize(page, f, srv.url)
     await expect(f.getByRole('alert')).toHaveText(NO_CHARGE_UNAVAILABLE)
     await expect(page.getByText('本次扣點：US$0（項目 US$0＋平台能力 US$0）')).toBeVisible()
-    await expect(page.getByText(START_POINTS)).toBeVisible()
+    await expect(page.getByText(START_BALANCE)).toBeVisible()
     await expect.poll(() => settleLines(srv).length).toBe(1)
     expect(settleLines(srv)[0]).toContain('本次扣點 US$0')
   })
@@ -52,7 +52,7 @@ test.describe('H 平台能力與扣點', () => {
     const srv = await app.start('preview', 'daily_note')
     const f = page.frameLocator('iframe')
     await page.goto(srv.url)
-    await expect(page.getByText(START_POINTS)).toBeVisible()
+    await expect(page.getByText(START_BALANCE)).toBeVisible()
     await summarize(page, f, srv.url)
     await expect(f.getByText('摘要第一點')).toBeVisible()
     const shown = page.getByText(/本次扣點：US\$[\d.]+（項目 US\$0\.01＋平台能力 US\$[\d.]+）/)
@@ -61,7 +61,7 @@ test.describe('H 平台能力與扣點', () => {
     await expect.poll(() => settleLines(srv).length).toBe(1)
     expect(settleLines(srv)[0]).toContain(`本次扣點 ${amount}`)
     expect(amount).not.toBe('US$0')
-    await expect(page.getByText(START_POINTS)).toHaveCount(0)
+    await expect(page.getByText(START_BALANCE)).toHaveCount(0)
     expect(upstream.requests).toBe(1)
   })
 
@@ -71,12 +71,12 @@ test.describe('H 平台能力與扣點', () => {
     const srv = await app.start('preview', 'daily_note')
     const f = page.frameLocator('iframe')
     await page.goto(srv.url)
-    const before = (await page.getByText(/點數餘額/).first().innerText()).trim()
+    const before = (await page.getByText(/可用餘額/).first().innerText()).trim()
     await summarize(page, f, srv.url)
     await expect(f.getByRole('alert')).toHaveText('點數不足，這次不會扣點。請先儲值後再試。')
     await expect(page.getByText('本次未扣點（點數不足）')).toBeVisible()
     expect(upstream.requests).toBe(0)
-    await expect(page.getByText(/點數餘額/).first()).toHaveText(before)
+    await expect(page.getByText(/可用餘額/).first()).toHaveText(before)
     await expect(f.getByRole('button', { name: '儲存', exact: true })).toBeEnabled()
     await expect(page.getByRole('button', { name: /鎖定狀態/ })).toContainText('關')
   })
@@ -133,10 +133,10 @@ test.describe('H 平台能力與扣點', () => {
     const f = page.frameLocator('iframe')
     await summarize(page, f, srv.url)
     await expect(page.getByText(/本次扣點：US\$/)).toBeVisible()
-    const balance = (await page.getByText(/點數餘額/).first().innerText()).trim()
-    expect(balance).not.toBe(START_POINTS)
+    const balance = (await page.getByText(/可用餘額/).first().innerText()).trim()
+    expect(balance).not.toBe(START_BALANCE)
     await page.reload()
-    await expect(page.getByText(/點數餘額/).first()).toHaveText(balance)
+    await expect(page.getByText(/可用餘額/).first()).toHaveText(balance)
     await expect(page.getByText(/本次(扣點|未扣點)/)).toHaveCount(0)
   })
 

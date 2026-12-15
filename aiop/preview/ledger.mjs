@@ -78,13 +78,6 @@ export function estimateCancelUsd(caps, kind, value) {
   return 0;
 }
 
-// 美元 → 點數（1 點＝1 台幣）：美元 × 32（台幣匯率）× 2（加成）＝ 1 美元 64 點；平台實扣無條件進位到小數 1 位。
-export const POINTS_PER_USD = 32 * 2;
-/** 餘額換成點數顯示：小數 1 位、無條件捨去（餘額不高報；扣款才是進位）。 */
-export function usdToPoints(usd) {
-  return Math.floor(Math.round(usd * POINTS_PER_USD * 1e6) / 1e5) / 10;
-}
-
 /** US$ 金額字串：最多 6 位小數、去尾零（終端機與外框的「本次扣點」同格式）。 */
 export const fmtUsd = (n) => 'US$' + String(Number(n.toFixed(6)));
 

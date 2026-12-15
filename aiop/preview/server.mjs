@@ -7,7 +7,6 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { VENDOR_PAGE_HEADERS } from '../frame-guard.mjs';
-import { usdToPoints } from './ledger.mjs';
 import { VENDOR_FORCED_HEADERS, gateErr } from './gateway.mjs';
 import { PAGE_EXTS, PAGE_FILE_MAX } from './platform-rules.mjs';
 
@@ -101,16 +100,16 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
       }
       return send(res, 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify(gateway.ledger.last()));
     }
-    // 外框標題列用：目前點數、本頁最近一次 paid 請求的結果（seq 遞增；外框載入時記下起始 seq，之後 seq 變了才顯示「本次」）
+    // 外框標題列用：目前餘額（美元；不給點數，換算屬平台內部計價）、本頁最近一次 paid 請求的結果（seq 遞增；外框載入時記下起始 seq，之後 seq 變了才顯示「本次」）
     if (pathname === '/_aiop/ledger/status' && req.method === 'GET') {
       const o = req.headers.origin;
       if (o !== undefined && !HOSTS(port).some((h) => o === 'http://' + h)) {
         return send(res, 403, { 'content-type': 'application/json' }, '{"error":"forbidden_origin"}');
       }
-      let points = null;
-      try { points = usdToPoints(gateway.ledger.balanceUsd()); } catch (e) { /* 帳本讀不到：外框不顯示點數 */ }
+      let balanceUsd = null;
+      try { balanceUsd = gateway.ledger.balanceUsd(); } catch (e) { /* 帳本讀不到：外框不顯示餘額 */ }
       const oc = gateway.outcome ? gateway.outcome() : null;
-      return send(res, 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify({ points, seq: oc ? oc.seq : 0, outcome: oc }));
+      return send(res, 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify({ balanceUsd, seq: oc ? oc.seq : 0, outcome: oc }));
     }
     if (pathname === '/_aiop/frame.js' && req.method === 'GET') return send(res, 200, JS, frameJs);
     if (pathname === '/_aiop/frame-guard.mjs' && req.method === 'GET') return send(res, 200, JS, guardJs);

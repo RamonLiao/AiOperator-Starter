@@ -1,4 +1,4 @@
-import { test, expect, START_POINTS } from './fixtures/base.js'
+import { test, expect, START_BALANCE } from './fixtures/base.js'
 
 test.describe('B 摘要需要金鑰', () => {
   test('B1 沒有 cap.local.env 時啟動訊息顯示 llm 未設金鑰（回 503），也沒有 env.local 的金鑰提醒', async ({ app }) => {
@@ -18,7 +18,7 @@ test.describe('B 摘要需要金鑰', () => {
     await f.getByRole('button', { name: /整理摘要/ }).click()
     await f.getByRole('button', { name: '確認送出' }).click()
     await expect(f.getByRole('alert')).toHaveText('摘要服務暫時無法使用，這次不會扣點。請稍後再試。')
-    await expect(page.getByText(START_POINTS)).toBeVisible()
+    await expect(page.getByText(START_BALANCE)).toBeVisible()
   })
 
   test('B3 確認框按取消後關閉，沒有送出請求也沒有錯誤', async ({ app, page }) => {
