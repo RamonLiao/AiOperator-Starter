@@ -8,6 +8,13 @@
   'use strict';
 
   var MAX_INFLIGHT = 16; // 同 frame-guard.mjs 的 MAX_INFLIGHT
+  var MAX_UPLOAD = 52428800; // 同 frame-guard.mjs 的 MAX_UPLOAD
+  var MAX_UPLOADS = 2; // 同 frame-guard.mjs 的 MAX_UPLOADS
+  // 上傳時限（從送出起算，不含排隊）：後端收 body 600 秒 < 外框 660 秒（upload-core.mjs）< 本檔 700 秒，
+  // 外框的 504 才回得來。常數由平台端測試鎖住。
+  var UPLOAD_TIMEOUT_MS = 700000;
+  // 舊版外框不認得 upload 訊息、不會回任何東西；新版外框收到會立刻回 progress 0 當確認。
+  var UPLOAD_CONFIRM_MS = 10000;
   // 單一請求等外框回應的上限（300 秒只是外層保險）。平台閘道對廠商後端的總時限是 60 秒，
   // 預覽閘道同（逾時回 504「服務回應逾時」），所以廠商端點要在 60 秒內回完，不要靠這個上限。
   // 逾時要釋放名額，否則外框拒收（不回應）的請求會永久佔住 16 個名額。
@@ -102,6 +109,139 @@
   }
 
   window.fetch = bridgedFetch;
+
+  // ---- window.aiop.upload：檔案交給外框代傳（沙箱頁 connect-src 'none'，自己連不出去）----
+  var uploads = new Map(); // id → entry（只放已送出的）
+  var uploadQueue = [];
+  var uploadSeq = 0;
+
+  // 超過 1024（frame-guard 的 name 上限）時保留副檔名再截；同 upload-core.mjs 的 sanitizeFilename（max=1024），
+  // 兩邊結果由 bridge.test.mjs 鎖住。外框之後還會再截到 255。
+  var NAME_MAX = 1024;
+  var EXT_MAX = 32;
+  function clampName(s) {
+    s = s.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '_');
+    if (s.length > NAME_MAX) {
+      var dot = s.lastIndexOf('.');
+      var ext = dot > 0 && s.length - dot <= EXT_MAX ? s.slice(dot) : '';
+      var base = s.slice(0, NAME_MAX - ext.length);
+      if (/[\ud800-\udbff]$/.test(base)) base = base.slice(0, -1);
+      s = base + ext;
+    }
+    return s;
+  }
+
+  function uploadError(message, status, code) {
+    var e = new Error(message);
+    e.status = status;
+    e.code = code;
+    return e;
+  }
+
+  function releaseUpload(entry) {
+    uploads.delete(entry.id);
+    clearTimeout(entry.confirmTimer);
+    clearTimeout(entry.timer);
+    if (entry.signal && entry.onAbort) entry.signal.removeEventListener('abort', entry.onAbort);
+  }
+
+  // 結束（成功或失敗）一個已送出的上傳，名額讓給排隊中的下一個
+  function settleUpload(entry, err, value, tellFrame) {
+    if (!uploads.has(entry.id)) return;
+    releaseUpload(entry);
+    if (tellFrame) post({ aiop: 1, type: 'upload_abort', id: entry.id });
+    if (err) entry.reject(err); else entry.resolve(value);
+    pumpUploads();
+  }
+
+  function sendUpload(entry) {
+    uploads.set(entry.id, entry);
+    entry.confirmTimer = setTimeout(function () {
+      settleUpload(entry, uploadError('外框不支援上傳，請重新整理平台頁面', 0, 'unsupported'), null, true);
+    }, UPLOAD_CONFIRM_MS);
+    entry.timer = setTimeout(function () {
+      settleUpload(entry, uploadError('上傳逾時', 504, 'timeout'), null, true);
+    }, UPLOAD_TIMEOUT_MS);
+    // File 不能 transfer，用結構化複製（內容不會先讀進記憶體）
+    post({ aiop: 1, type: 'upload', id: entry.id, name: entry.name, file: entry.file });
+  }
+
+  function pumpUploads() {
+    while (uploads.size < MAX_UPLOADS && uploadQueue.length > 0) sendUpload(uploadQueue.shift());
+  }
+
+  window.addEventListener('message', function (ev) {
+    if (ev.source !== window.parent) return;
+    var d = ev.data;
+    if (!d || typeof d !== 'object' || d.aiop !== 1 || (d.type !== 'progress' && d.type !== 'response')) return;
+    var entry = uploads.get(d.id);
+    if (!entry) return;
+    if (d.type === 'progress') {
+      clearTimeout(entry.confirmTimer);
+      if (entry.onProgress && typeof d.loaded === 'number' && typeof d.total === 'number') {
+        try { entry.onProgress(d.loaded, d.total); } catch (e) { /* 頁面的回呼出錯不影響上傳 */ }
+      }
+      return;
+    }
+    var body = null;
+    try {
+      body = JSON.parse(new TextDecoder().decode(d.body));
+    } catch (e) { /* 非 JSON（例如 WAF 的 HTML）→ 下面當 network */ }
+    var ok = d.status >= 200 && d.status < 300;
+    if (ok && body && typeof body === 'object' && typeof body.file_id === 'string') {
+      settleUpload(entry, null, body, false);
+    } else if (!ok && body && typeof body === 'object' && typeof body.error === 'string') {
+      settleUpload(entry, uploadError('上傳失敗：' + body.error, d.status, body.error), null, false);
+    } else {
+      settleUpload(entry, uploadError('上傳失敗：回應格式不符', d.status, 'network'), null, false);
+    }
+  });
+
+  function upload(file, opts) {
+    opts = opts || {};
+    if (typeof Blob !== 'function' || !(file instanceof Blob)) {
+      return Promise.reject(new TypeError('upload 只接受 File 或 Blob'));
+    }
+    var signal = opts.signal || null;
+    if (signal && signal.aborted) return Promise.reject(uploadError('已中止', 0, 'aborted'));
+    // 與外框相同的結果代碼；外框還是會再驗一次（那才是權威）
+    if (file.size > MAX_UPLOAD) return Promise.reject(uploadError('檔案超過 50 MiB', 413, 'too_large'));
+    if (file.size === 0) return Promise.reject(uploadError('檔案是空的', 400, 'empty_file'));
+    var name = typeof file.name === 'string' && file.name.length > 0 ? clampName(file.name) : 'upload.bin';
+    var entry = {
+      id: 'u' + (++uploadSeq) + '-' + Math.random().toString(36).slice(2, 10),
+      file: file,
+      name: name,
+      onProgress: typeof opts.onProgress === 'function' ? opts.onProgress : null,
+      signal: signal,
+    };
+    var result = new Promise(function (resolve, reject) { entry.resolve = resolve; entry.reject = reject; });
+    if (signal) {
+      entry.onAbort = function () {
+        var qi = uploadQueue.indexOf(entry);
+        if (qi >= 0) { // 還在排隊：外框不知道有這個上傳，不必通知
+          uploadQueue.splice(qi, 1);
+          signal.removeEventListener('abort', entry.onAbort);
+          entry.reject(uploadError('已中止', 0, 'aborted'));
+          return;
+        }
+        settleUpload(entry, uploadError('已中止', 0, 'aborted'), null, true);
+      };
+      signal.addEventListener('abort', entry.onAbort);
+    }
+    uploadQueue.push(entry);
+    pumpUploads();
+    return result;
+  }
+
+  // 不覆蓋既有的 window.aiop（其他能力共用這個物件）
+  var aiop = window.aiop && typeof window.aiop === 'object' ? window.aiop : (window.aiop = {});
+  aiop.upload = upload;
+
+  // 載入時先告訴外框「新頁面來了」：外框據此中止上一個頁面留下的上傳。放在所有 listener 安裝之後、
+  // 頁面程式之前（本檔在 <head> 最前面）；同一個 window 的 postMessage 保序，所以 hello 必先於本頁任何 upload。
+  // 舊外框收到會當不合法訊息丟棄，無副作用。
+  post({ aiop: 1, type: 'hello' });
 
   // 高度回報：外框依此調整 iframe 高度
   if (typeof ResizeObserver === 'function') {

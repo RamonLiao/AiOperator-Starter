@@ -2,7 +2,7 @@
 
 這份檔案給在這個資料夾工作的 AI 開發工具（Claude Code、Cursor、Codex 等）讀。人類開發者請看 `README.md`。
 
-這個 repo 是「AI 營運官」服務項目（部署在平台）的開發新手包：`aiop/` 是平台的本機預覽與打包工具，`daily_note/` 與 `drive_folders/` 是範例項目。你的工作是在這裡做出一個新的服務項目，本機預覽與測試都過，最後打成上傳用的 zip。
+這個 repo 是「AI 營運官」服務項目（部署在平台）的開發新手包：`aiop/` 是平台的本機預覽與打包工具，`daily_note/`、`drive_folders/` 與 `file_inbox/` 是範例項目。你的工作是在這裡做出一個新的服務項目，本機預覽與測試都過，最後打成上傳用的 zip。
 
 ## 開工前
 
@@ -70,6 +70,18 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 8. 本機要試真的 Google，由使用者自己把 access token 填進 `<代號>/aiop.local.json` 的 `conn.google`。你不要建立、讀取或改這個檔，也不要自己去取 token。
 9. 參考實作是 `drive_folders/`：`ops.yaml`、`backend/drive.py`（呼叫與錯誤對應）、`backend/router.py`（標頭與驗證）、`tests/`（用假的 HTTP 傳輸測，不打真的 Google）。
 
+## 硬規則：檔案上傳與存放
+
+項目要收使用者的檔案（例如 PDF、Excel、圖片，最大 50 MiB），或要把檔案長期存起來時，照這段做。一般 API 的請求內容上限是 256KB，檔案不能塞進 `fetch` 的 body。
+
+1. 頁面端用 `window.aiop.upload(file, { onProgress(loaded, total), signal })`，回傳 `{ file_id, name, size, expires_at }`；之後呼叫項目自己的 API 時只帶 `file_id`。要顯示上傳進度與「取消」；`window.aiop` 不存在、或失敗代碼是 `unsupported` 時，畫面要有看得懂的中文提示（不是按了沒反應）。失敗的 `.code`（`too_large`、`quota_exceeded`、`aborted`、`timeout`、`network` 等）都要對應成一句中文與下一步。
+2. 後端用 `${AIP_CALLBACK_URL}/files…` 讀寫檔案，帶這次請求的 `X-Aip-Callback-Token`：`GET /files/content?file_id=…` 讀、`POST /files/keep` 保存、`PUT /files/content` 直接寫入、`GET /files` 列出長期檔案、`GET /files/temp` 列出本人還沒保存的暫存檔、`DELETE /files/content` 刪除。範圍預設是個人（`scope=staff`），`scope=company` 是同公司共用。不要自己指定 mid、staffid（取自 token）。寫法照 `file_inbox/backend/platform_files.py`。
+3. 容器只有 256MB 記憶體、`/tmp` 只有 64MB：下載一律串流（`httpx` 的 `client.stream` 加 `aiter_bytes`），邊讀邊算，**不要整檔讀進記憶體**；一定要落地的暫存檔放 `/tmp`、用完立刻刪。測試要有一個串流大量資料、確認記憶體尖峰遠小於檔案的案例。
+4. 頁面上傳的檔案是暫存檔，**3 天內沒有保存就會被平台刪除**；頁面離開再回來就拿不到 `file_id` 了，要用 `GET /files/temp` 列出還沒保存的檔案讓使用者找回來，並提供刪除；要長期留存就呼叫 `POST /files/keep`（`mode` 必填：`add` 同名回 409、`overwrite` 保留舊版）。要把「3 天會刪」寫進畫面說明與 `docs/使用者說明.md`。
+5. 平台不掃毒、不限檔案類型、不解析內容：項目要自己驗證檔案格式。檔名與路徑只存在平台的索引，不要用它組本機路徑。
+6. 本機預覽的檔案介面與平台語意相同（共用案例檔 `aiop/contract/vendor-files.cases.json`），但不模擬每分鐘次數上限與全平台同時上傳的上限，見 `README.md`〈檔案介面〉；遇到 429 要照 `Retry-After` 稍後再試。
+7. 參考實作是 `file_inbox/`（含尚未保存的檔案清單、刪除前的頁內確認、長檔名換行）。
+
 ## 一定要守的規則
 
 違反這些，掃描或審核會退件，或本機能跑、上平台就壞。
@@ -78,7 +90,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 - 路由只寫 `ops.yaml` 的 `path`，例如 `@router.get("/notes")`。不要寫完整的 `/v1/vendor/<代號>/notes`：平台會再加一次前綴，變成 404。
 - `router.py` 的每支 API 都要登記在 `ops.yaml`，`ops.yaml` 也不能多出不存在的 API。
 - 身分只讀請求標頭 `X-Aip-Mid`、`X-Aip-Staffid`，不自己解析 token。
-- 要存的資料用平台 KV，照 `daily_note/backend/kv.py` 的寫法，帶這次請求的 `X-Aip-Callback-Token`。不要寫本機檔案；容器只有 `/tmp` 可寫。
+- 要存的資料用平台 KV，照 `daily_note/backend/kv.py` 的寫法，帶這次請求的 `X-Aip-Callback-Token`；要存檔案用平台的檔案介面（見〈硬規則：檔案上傳與存放〉）。不要寫本機檔案；容器只有 `/tmp` 可寫。
 - 平台能力與平台金鑰照上面的「硬規則」。本機要測 cap 真結果，由使用者自己把金鑰填進 `<代號>/cap.local.env`（只有預覽閘道讀，不進後端環境、不打包）。你不要建立、讀取或改這個檔。
 - `llm` 只用 `aiop/capabilities.json` 列出的模型，不傳 `temperature` 與其他未列欄位；`est_usd` 與 `cap_est_usd` 都是 `ops.yaml` 裡各個 paid 端點的欄位（不是 manifest），照實估後寫進該端點。
 - 開發商自己的服務金鑰只從環境變數讀，名稱列在 `env.example`（每個變數上一行註明從哪申請、必填或選填，值留空）。本機的值放 `<代號>/env.local`。
@@ -104,7 +116,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 不要做
 - 不要建立 `.env`、`*.pem` 或任何含金鑰的檔案，也不要把金鑰寫進程式碼或測試。
 - 不要修改 `aiop/`：那是平台同步的工具，改了會跟平台對不上。
-- 不要改 `daily_note/`、`drive_folders/`：那是範例，要參考就讀。
+- 不要改 `daily_note/`、`drive_folders/`、`file_inbox/`：那是範例，要參考就讀。
 
 ## 什麼時候停下來問
 

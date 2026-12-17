@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /inspect 回應",
+  "description": "成功回 200。失敗時回 {\"detail\": \"<中文原因與下一步>\"}：400 file_id 格式不對；404 找不到檔案（含暫存檔已被刪除）；429 操作太頻繁；502 平台暫時無法使用。POST /keep 成功回 {path, size, created_at}，另有 409 已有同名檔案、413 存放空間已滿；GET /files 成功回 {\"files\": [{path, size, created_at}, ...]}；GET /pending 成功回 {\"pending\": [{file_id, name, size, created_at, expires_at}, ...], \"truncated\": false}；POST /discard、POST /remove 成功回 {\"deleted\": <刪掉幾筆>}，檔案已不存在時回 404。",
+  "type": "object",
+  "required": ["size", "sha256"],
+  "additionalProperties": false,
+  "properties": {
+    "size": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "後端向平台讀回的位元組數",
+      "examples": [1048576]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "後端串流讀回的內容的 SHA-256（十六進位小寫）",
+      "examples": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"]
+    }
+  }
+}

@@ -79,6 +79,7 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
     .replace('__AIOP_CFG__', JSON.stringify(cfg).replace(/</g, '\\u003c'));
   const frameJs = fs.readFileSync(path.join(HERE, 'frame.js'));
   const guardJs = fs.readFileSync(path.join(HERE, '..', 'frame-guard.mjs'));
+  const uploadJs = fs.readFileSync(path.join(HERE, '..', 'upload-core.mjs'));
   const JS = { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' };
 
   const handle = (req, res) => {
@@ -113,6 +114,7 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
     }
     if (pathname === '/_aiop/frame.js' && req.method === 'GET') return send(res, 200, JS, frameJs);
     if (pathname === '/_aiop/frame-guard.mjs' && req.method === 'GET') return send(res, 200, JS, guardJs);
+    if (pathname === '/_aiop/upload-core.mjs' && req.method === 'GET') return send(res, 200, JS, uploadJs);
     // 平台對 /v1/vendor/* 的所有回應（含錯誤）一律強制這組標頭；send() 的 writeHead 會合併 setHeader 的值
     if (pathname.startsWith('/v1/vendor/')) for (const [k, v] of Object.entries(VENDOR_FORCED_HEADERS)) res.setHeader(k, v);
     if (pathname.startsWith('/v1/vendor/' + item + '/')) {
@@ -124,6 +126,14 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
         return gateErr(res, 'forbidden_request'); // 平台 gate：403 請從工具頁操作
       }
       return gateway.handleVendor(req, res);
+    }
+    // 外框上傳：與 /v1/vendor/ 同一道檢查（Origin 不存在或＝外框 origin，且帶 X-Aiop-Frame），其餘一律 404
+    if (pathname.startsWith('/v1/vendor-files/')) {
+      if (pathname !== `/v1/vendor-files/${item}/upload`) return send(res, 404, JSON_CT, '{"error":"not_found"}');
+      const o = req.headers.origin;
+      const originOk = o === undefined || HOSTS(port).some((h) => o === 'http://' + h);
+      if (!originOk || req.headers['x-aiop-frame'] !== '1') return send(res, 403, JSON_CT, '{"error":"forbidden"}');
+      return gateway.handleUpload(req, res);
     }
     // 別的項目前綴、少斜線的 /v1/vendor/<項目>：平台 gate 一律回 JSON 404（同沒登記的路由），不是純文字
     if (pathname.startsWith('/v1/vendor/')) return gateErr(res, 'not_found');
@@ -140,7 +150,9 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
     return send(res, 404, { 'content-type': 'text/plain; charset=utf-8' }, 'Not Found');
   };
   // 任何同步例外都只回 500，不得讓預覽進程崩潰（會孤立後端與 vite）
-  return http.createServer((req, res) => {
+  // requestTimeout: 0：Node 預設 5 分鐘收不完整個請求就回 408，比平台的上傳時限（收 body 600 秒）短；
+  // 檔案上傳與回呼寫入各有自己的收 body 時限（file-store 的 timeoutMs），不靠它
+  return http.createServer({ requestTimeout: 0 }, (req, res) => {
     try {
       const r = handle(req, res);
       if (r && typeof r.catch === 'function') r.catch(() => fail(res));

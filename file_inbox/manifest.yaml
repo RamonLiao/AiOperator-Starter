@@ -1,0 +1,10 @@
+name: file_inbox
+version: 1.0.0
+display_name: 檔案收件匣
+domain: 辦公與行政
+subdomain: 表單與跨系統流程
+short_desc: 上傳大檔給後端檢查大小與雜湊，再保存到平台檔案區
+pain: 客戶寄來的大檔進不了系統，後端也沒地方長期存放
+vendor: example-studio
+contact: dev@example.com
+shell: "1"

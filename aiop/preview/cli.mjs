@@ -11,6 +11,7 @@ import { checkDocker, startDockerBackend, buildFrontendInDocker } from './docker
 import { createPreviewServer, ensureNodeModules, buildFrontend, startVite, makeDevBase } from './server.mjs';
 import { createGateway, pathRegex } from './gateway.mjs';
 import { KvStore } from './kv-store.mjs';
+import { FileStore, FileStoreCorrupt } from './file-store.mjs';
 import { readLocalConfig } from './local-config.mjs';
 import { loadCapabilities } from '../capabilities.mjs';
 import { createLedger } from './ledger.mjs';
@@ -158,9 +159,14 @@ async function main(argv) {
   if (reqErr) { console.error('錯誤:' + reqErr); return 1; }
   const dataDir = path.join(itemDir, '.aiop-data');
   let ledger = null;
-  if (mode !== 'test') { // 帳本檔壞了也要在啟動任何東西之前中止
+  let files = null;
+  if (mode !== 'test') { // 帳本檔、檔案索引壞了也要在啟動任何東西之前中止（檔案索引壞了不會自動清空，見 FileStoreCorrupt 的訊息）
     fs.mkdirSync(dataDir, { recursive: true });
     ledger = createLedger({ file: path.join(dataDir, 'ledger.json'), caps, balanceUsd: local.balanceUsd });
+    try { files = new FileStore(path.join(dataDir, 'files')); } catch (e) {
+      if (e instanceof FileStoreCorrupt) { console.error('錯誤:' + e.message); return 1; }
+      throw e;
+    }
   }
   const port = Number(process.env.AIOP_PORT ?? 5170);
   const backendPort = Number(process.env.AIOP_BACKEND_PORT ?? 5172);
@@ -200,7 +206,7 @@ async function main(argv) {
   const capEnv = readCapEnv(itemDir); // cap.local.env：只給平台能力 provider，不進後端子進程
   const providers = createProviders({ caps, env: capEnv, config: local, log: (m) => console.log('[cap] ' + m) });
   const gateway = createGateway({
-    item: name, upstream: `http://127.0.0.1:${backendPort}`, kv, ledger, caps, providers, endpoints,
+    item: name, upstream: `http://127.0.0.1:${backendPort}`, kv, files, ledger, caps, providers, endpoints,
     mid: local.mid, staffid: local.staffid, companyAdmin: local.companyAdmin, testMid: local.testMid,
     log: (m) => console.log('[點數] ' + m),
     googleToken: local.conn?.google, googleScopes: ops?.google_scopes ?? [], notice: (m) => console.log('提示:' + m),

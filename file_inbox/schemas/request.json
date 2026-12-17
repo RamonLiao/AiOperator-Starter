@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /inspect 請求",
+  "description": "檔案本身不經過這支 API：頁面先用 window.aiop.upload 把檔案交給平台，拿到 file_id 再呼叫這裡。POST /keep 的請求另外多一個 name（保存的檔名，去掉頭尾空白後 1 到 255 字，不能含 / \\ 或控制字元）。POST /discard 的請求內容同這裡（只有 file_id，刪除還沒保存的檔案）。POST /remove 的請求內容是 {\"path\": \"<已保存檔案的路徑>\"}。GET /files、GET /pending 沒有請求內容。",
+  "type": "object",
+  "required": ["file_id"],
+  "additionalProperties": false,
+  "properties": {
+    "file_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "window.aiop.upload 回傳的檔案代號；暫存檔 3 天內沒有保存會被平台刪除",
+      "examples": ["01234567-89ab-7cde-8f01-23456789abcd"]
+    }
+  }
+}

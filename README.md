@@ -1,7 +1,7 @@
 # AI 營運官 項目開發新手包
 
 在自己電腦上開發、預覽、測試「AI 營運官」服務項目，打包成 zip 後上傳到 Hub。
-內附兩個範例項目：`daily_note`（每日筆記，用平台的儲存空間與 LLM 能力，可一行指令複製成自己的項目）和 `drive_folders`（雲端硬碟資料夾，示範 Google 連線）。
+內附三個範例項目：`daily_note`（每日筆記，用平台的儲存空間與 LLM 能力，可一行指令複製成自己的項目）、`drive_folders`（雲端硬碟資料夾，示範 Google 連線）和 `file_inbox`（檔案收件匣，示範大檔上傳與檔案存放）。
 
 開發者文件站：https://testaierp.tw66.com.tw/documents.html（正式站上線後改為 https://aierp.tw66.com.tw/documents.html）
 
@@ -64,6 +64,22 @@ npm run preview -- drive_folders
 測試與打包：`npm run test -- drive_folders`、`npm run pack -- drive_folders`；測試用假的 HTTP 傳輸，不會打到 Google。
 
 `npm run new` 仍是複製 `daily_note`，不會複製 `drive_folders`。
+
+## 第三個範例：`file_inbox`（大檔上傳與檔案存放）
+
+`file_inbox` 示範部署在平台的項目怎麼收大檔：頁面用 `window.aiop.upload(file, { onProgress, signal })` 把檔案（最大 50 MiB）交給平台，拿到 `file_id`；項目自己的 API 只收 `file_id`（一般 API 的請求內容上限 256KB 不受影響），後端用 `${AIP_CALLBACK_URL}/files…` 向平台串流讀檔、保存、列出、刪除。
+
+```bash
+npm run preview -- file_inbox
+```
+
+打開 <http://localhost:5170>：選檔 → 上傳（顯示進度）→ 後端串流讀回並顯示大小與 SHA-256 → 按「保存」→ 下方列出已保存的檔案；重新整理後仍在。上傳後還沒保存的檔案，重新整理後會列在「尚未保存的檔案」，可以保存或刪除；已保存的檔案也可以刪除（刪除前都要再確認一次）。畫面上的大小一律用 MB（1 MB＝1048576 位元組）。測試：`npm run test -- file_inbox`（測試用假的平台回呼，不開網路）。
+
+- 檔案放在 `<項目>/.aiop-data/files/`（與 `kv.json` 同層，不會被打包、已列 `.gitignore`），磁碟上的檔名只有 `file_id`；索引壞了預覽會在啟動前報中文錯誤，**不會自動清空你的檔案**。
+- 平台**不掃毒、不限檔案類型、不解析內容**：要處理 PDF、Excel 等的項目，請自己驗證格式。
+- 上傳的檔案是暫存檔，**3 天內沒有保存就會被刪**（讀取時判斷，到期後讀、保存都回 404）；後端呼叫 `POST /files/keep` 才變成長期檔案。
+- 容器只有 256MB 記憶體、`/tmp` 只有 64MB：讀檔一律串流處理，邊讀邊算，**不要整檔讀進記憶體，也不要寫進 `/tmp` 後不刪**。`file_inbox/backend/platform_files.py` 是串流讀取的寫法。
+
 
 ## 做自己的項目
 
@@ -230,9 +246,10 @@ npm run preview:docker -- <項目>
 | 轉給後端的請求標頭 | 瀏覽器帶的標頭原樣轉給後端，除了：`Cookie`、`Authorization`、`Host`、`Content-Length`、`Accept-Encoding`（一律改 `identity`）、`Connection` 等逐跳標頭（含 `Connection` 點名的欄位）、`X-Aip-*`（平台自己會補的）與其他平台保留的內部標頭。另外，本機外框自己加的 `X-Aiop-Frame` 只用來擋跨站請求，也不會轉給後端（平台的外框沒有這個標頭） | 同左 |
 | 後端回應標頭 | 只留 `Content-Type`、`Content-Disposition`、`ETag`、`Last-Modified`、`Location`；`Location` 只能是本項目 `/v1/vendor/<項目代號>/` 底下的路徑（不能重複、不能是絕對網址、不能用 `..`），否則整個回應換成 `502`（內容 `{"detail":"服務暫時無法使用"}`）。送給項目頁（iframe）的仍只有 `Content-Type`、`Content-Disposition` | 同左 |
 | 鎖定狀態 | 外框按鈕手動模擬 | 目前一律不鎖定（點數不足只回 `402`） |
-| 檔案系統 | 子進程模式（preview／dev）下後端可以讀寫整台機器 | 只有 `/app/backend` 唯讀、`/tmp` 可寫（64MB、不可執行）；docker 模式與平台相同 |
+| 檔案系統 | 子進程模式（preview／dev）下後端可以讀寫整台機器 | 只有 `/app/backend` 唯讀、`/tmp` 可寫（64MB、不可執行）；要長期存檔請用平台的檔案介面（見〈檔案介面〉），不要寫本機檔案；docker 模式與平台相同 |
 | KV 儲存 | 存在 `<項目>/.aiop-data/kv.json` | 平台儲存 |
-| 請求內容上限 | 256KB（與平台相同） | 256KB |
+| 檔案上傳與存放（`window.aiop.upload`、`${AIP_CALLBACK_URL}/files…`） | 存在 `<項目>/.aiop-data/files/`，語意與平台相同（見下方〈檔案介面〉）；本機只模擬單一登入者，以及下方「不模擬」的項目以外的所有規則 | 平台儲存 |
+| 請求內容上限 | 256KB（與平台相同）；檔案不走這條，用 `window.aiop.upload`，單檔 50 MiB | 256KB；檔案單檔 50 MiB |
 | 公司管理員標頭 `X-Aip-Company-Admin` | 預設 `0`；在 `<項目>/aiop.local.json` 寫 `{"companyAdmin": true}` 改成 `1`（不會被打包、已列 .gitignore） | 依登入者是否為公司管理員帶 `1`／`0` |
 | 請求逾時 | 一般 60 秒；端點在 `ops.yaml` 有 `cap_est_usd` 時 150 秒（與平台相同）。`llm` 的上游呼叫只受這個時限約束（另有 600 秒的保險上限），不會比它更早逾時 | 同左 |
 | 項目頁等回應的時限 | 外框替項目頁發出的請求，從送出到讀完回應最多等 280 秒，逾時回 `504`（其他失敗回 `502`，錯誤碼都是 `frame_fetch_failed`） | 同左 |
@@ -248,6 +265,27 @@ npm run preview:docker -- <項目>
 - GET 200 與 PUT 204 會回 `ETag: "<ver>"`，每次寫入 ver +1；刪掉再重建不會重用舊 ver。
 - PUT／DELETE 可帶 `If-Match`（`*`、`"N"` 或 `N`）：版本不符或值不存在回 409 `version_conflict`；PUT 可帶 `If-None-Match: *`（值已存在回 409）。格式不對回 400 `bad_if_match`。
 - 公司範圍只有公司管理員該寫：後端從請求標頭 `X-Aip-Company-Admin`（`1`／`0`）判斷，要自己檢查。本機預設 `0`，要測管理員身分就在 `aiop.local.json` 設 `companyAdmin: true`。
+
+### 檔案介面（本機行為與平台相同）
+
+頁面端：`window.aiop.upload(file, { onProgress(loaded, total), signal })` → `{ file_id, name, size, expires_at }`；失敗丟 `Error`，帶 `.status` 與 `.code`（`too_large`、`empty_file`、`aborted`、`timeout`、`network`、`unsupported`，以及後端的 `quota_exceeded`、`rate_limited`、`unauthorized`、`not_found`、`busy`、`unavailable` 等）。同時最多上傳 2 個（多的由頁面端排隊），單檔 50 MiB；`window.aiop` 不存在，或外框是舊版（10 秒內沒有回應）時以 `unsupported` 失敗，頁面要有看得懂的提示。
+
+容器端（`${AIP_CALLBACK_URL}` 後面接，帶這次請求的 `X-Aip-Callback-Token`；`scope` 省略為個人、`company` 為公司共用）：
+
+| 操作 | 說明 |
+|---|---|
+| `GET /files?scope&prefix` | 列出長存檔案（不含暫存檔）；最多 1000 筆，每個檔案最多列 20 個舊版 |
+| `GET /files/temp` | 列出**本人**在本項目尚未保存、未到期的暫存檔（`{items:[{file_id,name,size,created_at,expires_at}],truncated}`，新到舊，最多 200 筆）；不收任何參數，帶了就 400；不分範圍，總監也只看得到自己的 |
+| `GET /files/content?file_id=…` 或 `?scope&path=…` | 串流下載；只給 `file_id` 時限本人的暫存檔，或本人個人、公司範圍的長存檔 |
+| `PUT /files/content?scope&path&mode` | body 是原始位元組，`Content-Length` 必填（允許 0 byte）；`mode` 必填 `add` 或 `overwrite`（`overwrite` 保留舊版） |
+| `POST /files/keep` | JSON `{file_id, scope, path, mode}`：把本人的暫存檔轉成長存，不重傳 |
+| `DELETE /files/content?scope&path[&file_id]` | 刪整條路徑，或指定舊版；`DELETE ?file_id=…` 刪本人的暫存檔 |
+
+錯誤一律 `{"error":"<code>"}`。重複、空值、未知、格式不合的參數一律回 400（不會當成沒給）；`_uploads/` 開頭的路徑是保留區（400 `bad_path`）。檔名與路徑規則、版本、配額都與平台相同；本機與平台用同一份案例檔（`aiop/contract/vendor-files.cases.json`）逐項比對結果。
+
+本機與平台相同的數值：單檔 50 MiB；長存配額 1 GiB（含舊版）；暫存配額 512 MiB、其中每人 200 MiB（兩份互不佔用，已到期的不計；每個檔案至少以 4096 位元組計）；暫存檔 3 天到期；同時上傳每人 2 個、回呼寫入 4 個、下載 8 個（超過回 429 `rate_limited`）。
+
+**本機不模擬**：每分鐘次數上限（上傳每人 30 次、回呼 120 次）、全平台同時上傳 12 個的上限、資料庫忙碌的 503 `busy`、平台的到期後 1 小時才實際刪檔的緩衝（本機到期即不可讀，啟動時清掉到期的暫存檔）、同一台機器上多位員工的身分（預覽只有一個登入者，身分在 `aiop.local.json`）。這些在平台上會遇到，後端遇到 429 時要照 `Retry-After` 稍後再試。
 
 ## 跑端對端測試
 

@@ -3,7 +3,11 @@
 
 export const MAX_BODY = 10 * 1024 * 1024;
 export const MAX_INFLIGHT = 16;
-export const MSG_TYPES = ['fetch', 'resize'];
+export const MAX_UPLOAD = 52428800; // 50 MiB，只算檔案本身；與平台後端的單檔上限相同
+export const WAF_PAD_LEN = 9000; // 上傳 body 前的墊料長度；與平台後端相同
+export const MAX_UPLOADS = 2; // 同時上傳數（與 fetch 的 MAX_INFLIGHT 分開計）
+// hello：bridge 載入時送一次，外框據此中止上一個頁面留下的上傳（同 window 的 postMessage 保序，必先於該頁任何 upload）
+export const MSG_TYPES = ['fetch', 'resize', 'upload', 'upload_abort', 'hello'];
 export const RESPONSE_HEADERS = ['content-type', 'content-disposition'];
 
 export const VENDOR_PAGE_HEADERS = {
@@ -47,6 +51,21 @@ export function checkVendorPath(path, item) {
   return { ok: true, path };
 }
 
+function validId(id) {
+  return typeof id === 'string' && id.length > 0 && id.length <= 64;
+}
+
+function validateUpload(data) {
+  if (!validId(data.id)) return { ok: false, reason: 'bad_id' };
+  // id 合法的失敗一定要回 response（replyId／status），否則頁面會一直佔上傳名額
+  const fail = (reason, status) => ({ ok: false, reason, status, replyId: data.id });
+  if (typeof Blob !== 'function' || !(data.file instanceof Blob)) return fail('bad_file', 400);
+  if (typeof data.name !== 'string' || data.name.length > 1024) return fail('bad_name', 400);
+  if (data.file.size > MAX_UPLOAD) return fail('too_large', 413);
+  if (data.file.size === 0) return fail('empty_file', 400);
+  return { ok: true, msg: { aiop: 1, type: 'upload', id: data.id, name: data.name, file: data.file } };
+}
+
 function bodyBytes(body) {
   if (body === null || body === undefined) return 0;
   if (typeof body === 'string') return new TextEncoder().encode(body).length;
@@ -67,6 +86,13 @@ export function validateMessage(data, item) {
       return { ok: false, reason: 'bad_height' };
     }
     return { ok: true, msg: { aiop: 1, type: 'resize', height: h } };
+  }
+
+  if (data.type === 'hello') return { ok: true, msg: { aiop: 1, type: 'hello' } };
+  if (data.type === 'upload') return validateUpload(data);
+  if (data.type === 'upload_abort') {
+    if (!validId(data.id)) return { ok: false, reason: 'bad_id' };
+    return { ok: true, msg: { aiop: 1, type: 'upload_abort', id: data.id } };
   }
 
   // fetch

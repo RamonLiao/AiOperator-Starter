@@ -51,6 +51,30 @@ jobs:
           assert not any('node_modules' in n or n.endswith('env.local') or n.endswith('aiop.local.json') for n in names), names
           print(zips[0], len(names), 'files')
           PY
+  file-inbox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm install
+      - run: npm run test -- file_inbox
+      - run: npm run pack -- file_inbox
+      - name: 檢查 zip 內容
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          zips = glob.glob('file_inbox*.zip') + glob.glob('dist/*.zip')
+          assert zips, '找不到 pack 產生的 zip'
+          names = zipfile.ZipFile(zips[0]).namelist()
+          assert 'manifest.yaml' in names, names
+          assert not any('node_modules' in n or n.endswith('env.local') or n.endswith('aiop.local.json') for n in names), names
+          print(zips[0], len(names), 'files')
+          PY
   e2e:
     runs-on: ubuntu-latest
     steps:

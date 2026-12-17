@@ -8,6 +8,7 @@ import { loadCapabilities } from '../capabilities.mjs';
 import { createTokens } from './token.mjs';
 import { createCapRouter, createRegistry } from './cap-router.mjs';
 import { createLedger, fmtUsd } from './ledger.mjs';
+import { createFilesHttp } from './files-http.mjs';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 // 請求標頭：除下列之外一律照轉（同平台）：cookie／authorization／host／content-length／accept-encoding、
@@ -230,7 +231,9 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   // 白名單／簡寫補全規則同平台廠商代理（caps.manifest.google_scopes_allowed／google_scope_base／google_scope_short_re）
   googleToken = undefined, googleScopes = [], googleKinds = caps.manifest.google_conn_kinds, notice = () => {},
   googleAllowed = caps.manifest.google_scopes_allowed, googleScopeBase = caps.manifest.google_scope_base,
-  googleShortRe = caps.manifest.google_scope_short_re }) {
+  googleShortRe = caps.manifest.google_scope_short_re,
+  // 檔案存放（FileStore）：給了才開檔案介面（上傳與回呼 /files…）；沒給＝同平台開關關閉，全部 404
+  files = null }) {
   const say = (m) => { try { log(m); } catch (e) { /* 診斷輸出不得影響請求 */ } };
   const tokens = createTokens({ now, ttlSec: caps.callback.token_ttl_sec });
   const capRouter = createCapRouter({ caps, tokens, registry, providers, ledger, now });
@@ -281,6 +284,8 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   const scope = `${item}|${mid}|${staffid}`;
   const cScope = companyScope(item, mid);
   const up = new URL(upstream);
+  // 檔案介面：回呼的身分取自 token（簽發時綁的 scope），瀏覽器上傳的身分是這個預覽唯一的登入者
+  const filesHttp = createFilesHttp({ files, verify: (req) => tokens.verify(req.headers['x-aip-callback-token']), who: () => ({ mid, staffid }) });
 
   function issueToken(requestId, kind = 'read') {
     return tokens.issue({ requestId, kind, scope });
@@ -497,6 +502,7 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   }
 
   async function handleCallback(req, res) {
+    if (/^\/_aiop\/callback\/files(?:[/?]|$)/.test(req.url)) return filesHttp.callback(req, res);
     try {
       const u = new URL(req.url, 'http://x');
       const p = u.pathname;
@@ -555,5 +561,8 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
     }
   }
 
-  return { handleVendor, handleCallback, registry, tokens, ledger, outcome: () => lastOutcome };
+  return {
+    handleVendor, handleCallback, handleUpload: filesHttp.upload, fileSlotsInUse: filesHttp.slotsInUse,
+    registry, tokens, ledger, outcome: () => lastOutcome,
+  };
 }

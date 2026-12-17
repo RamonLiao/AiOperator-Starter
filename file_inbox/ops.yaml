@@ -1,0 +1,13 @@
+prefix: /v1/vendor/file_inbox
+endpoints:
+  # 後端用 file_id 向平台串流讀檔，回大小與 sha256
+  - { method: POST, path: /inspect, kind: write }
+  # 把暫存檔保存成長期檔案（3 天內不保存會被平台刪掉）
+  - { method: POST, path: /keep,    kind: write }
+  - { method: GET,  path: /files,   kind: read }
+  # 列出本人還沒保存的暫存檔；刪除暫存檔；刪除已保存的檔案
+  - { method: GET,  path: /pending, kind: read }
+  - { method: POST, path: /discard, kind: write }
+  - { method: POST, path: /remove,  kind: write }
+# 檔案本身不經過這幾支 API：瀏覽器用 window.aiop.upload 直接交給平台，後端只收到 file_id。
+# 這個項目不需要任何 google_scopes、conn 或平台能力。

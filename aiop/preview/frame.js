@@ -19,7 +19,13 @@ function errorReply(deps, id, status, code) {
   reply(deps, id, status, { 'content-type': 'application/json' }, buf);
 }
 
-// 回傳 'dropped' | 'resized' | 'replied'
+// 外框頁卸載（pagehide）時中止所有進行中的上傳；平台外框在 src 變更與卸載時也這樣做。
+// iframe 重新載入不看 load 事件（新頁面可能在 load 前就已送出 upload），改由 bridge 的 hello 訊息觸發，見 handleMessage。
+export function abortOnReload({ win, uploader }) {
+  win.addEventListener('pagehide', () => uploader.abortAll());
+}
+
+// 回傳 'dropped' | 'resized' | 'replied' | 'upload' | 'upload_abort' | 'hello'
 export async function handleMessage(event, deps) {
   if (event.source !== deps.iframeWindow) {
     deps.warn('外框丟棄來源不明的訊息');
@@ -29,6 +35,11 @@ export async function handleMessage(event, deps) {
   const v = deps.validate(data, deps.item);
   if (!v.ok) {
     deps.warn('外框丟棄不合規的訊息:' + v.reason);
+    // id 合法的 upload 失敗一定要回應（頁面等著結果、佔著上傳名額）：狀態碼與代碼由 validateMessage 給
+    if (v.replyId !== undefined && typeof v.status === 'number') {
+      errorReply(deps, v.replyId, v.status, v.reason);
+      return 'replied';
+    }
     // 帶 id 的 fetch 一定要回應，否則 iframe 內的請求會一直佔名額
     if (data && data.aiop === 1 && data.type === 'fetch' && typeof data.id === 'string' && data.id.length > 0 && data.id.length <= 64) {
       errorReply(deps, data.id, 400, v.reason);
@@ -40,6 +51,19 @@ export async function handleMessage(event, deps) {
   if (msg.type === 'resize') {
     deps.setHeight(msg.height);
     return 'resized';
+  }
+  // 上傳與 fetch 分開計（上傳同時數由 uploader 自己限制）；訊息已由 validateMessage 驗過，網址由外框自己組
+  if (msg.type === 'upload') {
+    deps.uploader.start(msg);
+    return 'upload';
+  }
+  if (msg.type === 'hello') {
+    deps.uploader.abortAll(); // 新頁面的 bridge 載入：舊頁面留下的上傳中止（abortAll 會回 499 aborted 給仍在的發起頁）
+    return 'hello';
+  }
+  if (msg.type === 'upload_abort') {
+    deps.uploader.abort(msg.id);
+    return 'upload_abort';
   }
   if (deps.inflight.n >= deps.maxInflight) {
     errorReply(deps, msg.id, 429, 'too_many_requests');
@@ -171,8 +195,20 @@ async function boot() {
     iframe.src = iframeSrcFor(cfg.iframeSrc, locked);
   });
 
+  // 上傳：外框代傳。XHR 為了上傳進度；X-Aiop-Frame 讓閘道只收外框自己發的請求（同 fetch）
+  const { createUploader } = await import('/_aiop/upload-core.mjs');
+  const uploader = createUploader({
+    item: cfg.item,
+    url: '/v1/vendor-files/' + cfg.item + '/upload',
+    headers: () => ({ 'x-aiop-frame': '1' }),
+    post: (msg, transfer) => iframe.contentWindow.postMessage(msg, '*', transfer),
+    makeXhr: () => new XMLHttpRequest(),
+  });
+  abortOnReload({ win: window, uploader });
+
   const inflight = { n: 0 };
   const deps = {
+    uploader,
     get iframeWindow() { return iframe.contentWindow; },
     item: cfg.item,
     validate: validateMessage,
