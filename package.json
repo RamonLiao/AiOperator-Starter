@@ -12,6 +12,8 @@
     "new": "node aiop/new.mjs",
     "test": "node aiop/preview/cli.mjs test",
     "pack": "node aiop/pack.mjs",
+    "pick": "node tools/pick.mjs",
+    "demo:generate": "node tools/generate.mjs",
     "e2e": "playwright test"
   },
   "devDependencies": { "@playwright/test": "1.64.1" }

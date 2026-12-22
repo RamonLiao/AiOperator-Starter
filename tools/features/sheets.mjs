@@ -1,0 +1,61 @@
+// 能力：Google 試算表。使用者貼上自己的試算表網址，讀前 10 列、新增一列。
+export default {
+  id: 'sheets',
+  tab: 'Google',
+  tab_note: '在平台上，要先到「我的連線」連結你的 Google 帳號，這一頁的功能才用得了。本機預覽沒有「我的連線」這一頁，要在 aiop.local.json 填 Google access token（做法見 README〈Google 連線〉）。沒連結時表單照樣可以填，按下送出後由平台判斷並回說明。Google 權限是整包授權：同意後，這個平台能用到那一類權限涵蓋的所有資料，不只限於這個項目要處理的那一份（各功能的說明有寫細節）。',
+  label: 'Google 試算表',
+  summary: '示範用使用者連結的 Google 帳號讀寫試算表：貼上網址讀第一張工作表的前 10 列，確認後在資料最下方新增一列（以純文字寫入，不會被當公式；只支援從 A 欄開始的資料）。',
+  needs: ['google_api'],
+  endpoints: [
+    { method: 'POST', path: '/sheet/read', kind: 'read', conn: 'gsheets' },
+    { method: 'POST', path: '/sheet/append', kind: 'write', conn: 'gsheets' },
+  ],
+  google_scopes: ['spreadsheets'],
+  network_allow: [],
+  env: [],
+  local: { kind: 'remote', preview: '本機在 `aiop.local.json` 填 Google access token 才會連到真的 Google；沒填只會看到「請先連結 Google」', test: '使用者在「我的連線」授權、權限範圍，須在測試機驗' },
+  schema: {
+    request: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: 'POST /sheet/append 請求',
+      type: 'object',
+      required: ['url', 'cells'],
+      additionalProperties: false,
+      properties: {
+        url: { type: 'string', maxLength: 2048, pattern: '^https://docs\\.google\\.com/spreadsheets/d/[A-Za-z0-9_-]{20,100}', description: 'Google 試算表網址', examples: ['https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit'] },
+        cells: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', maxLength: 200 }, description: '要新增的一列，每格最多 200 字，以純文字寫入', examples: [['2026-12-16', '買咖啡']] },
+      },
+    },
+    response: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: 'POST /sheet/read 回應',
+      type: 'object',
+      required: ['title', 'rows'],
+      additionalProperties: false,
+      properties: {
+        title: { type: 'string', description: '試算表標題（純文字）', examples: ['記事表'] },
+        rows: { type: 'array', maxItems: 10, items: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 200 } }, description: '第一張工作表前 10 列、最多 8 欄；儲存格一律是字串，當純文字顯示', examples: [[['日期', '事項'], ['2026-12-16', '買咖啡']]] },
+      },
+    },
+  },
+  skill: [
+    '- `POST /sheet/read`（`read`，`conn: gsheets`）：收 `{url}`，回 `{title, rows}`：第一張工作表的前 10 列、最多 8 欄，儲存格一律轉成字串並截成 200 字，前端當純文字顯示。',
+    '- `POST /sheet/append`（`write`，`conn: gsheets`）：收 `{url, cells}`（`cells` 是 1 到 8 個字串，每格最多 200 字），在第一張工作表最後新增一列，回 `{ok: true, updated_range}`（`updated_range` 是 Google 回的 `updates.updatedRange`，例如 `\'工作表1\'!A12:B12`；Google 沒回或形狀不對時是 `null`，畫面照實說不知道位置）。用 `valueInputOption=RAW`，`=1+1` 這類內容原樣存成文字，不會被當公式執行。',
+    '- 網址只收 `https://docs.google.com/spreadsheets/d/<id>` 開頭（id 為 20 到 100 個英數、`_`、`-`），含 `@` 或其他網域一律 400、不發請求；取出的 id 只用來組固定主機 `sheets.googleapis.com` 的路徑。',
+    '- 工作表名稱放進 A1 範圍時用單引號包住、名稱內的 `\'` 變成 `\'\'`，再做網址編碼；名稱含 `!`、`\'`、空白、中文都能用。',
+    '- 權杖在請求標頭 `X-Aip-Conn-google`，由 `backend/google_api.py` 的 `google_token`／`google_call` 處理：沒連結回 409（`detail` 是給使用者看的中文，前端直接顯示並補一句到「我的連線」連結，不要比對文字來分支）；Google 錯誤對應成固定中文，不轉出原文，log 不含權杖。',
+    '- 新增一列沒有去重：只送一次、不自動重試；逾時或 Google 5xx 時訊息說「這一列可能已經寫入」，並說明新的一列加在資料最下方，請使用者到 Google 試算表捲到最下面確認（不是叫人看前 10 列），畫面附上試算表網址（可選取文字）。前端新增前先顯示內容並確認；成功時畫面顯示 `updated_range`，不是從 A 欄開始就提醒檢查。',
+    '- 附加前先讀 `A1:H50`：`values.append` 會從找到的表格第一欄開始寫，所以 A 欄全空而其他欄有資料時回 409（`detail` 是物件，`reason: sheet_not_from_a`，`no_connect_hint: true` 讓前端不補「到我的連線」），不寫入，說明示範只支援從 A 欄開始的資料。前置讀取失敗（逾時、5xx、權限）一律不寫入，訊息明說「這次沒有寫入任何內容」，`detail` 是物件並帶 `reason: not_written`，前端據此不補「可能已經寫入」；逾時改回 502 而非 504（前端共用層對 504 不讀內容，看不到 reason）。真正的寫入步驟逾時維持 504＋「可能已經寫入」。',
+    '- Google 權限是整包授權：`spreadsheets` 讓這個平台能讀寫使用者的所有試算表，不是只限貼上的那一份；這個項目只對使用者貼上的網址操作，但授權範圍本身不會縮小。',
+    '- 試算表網址以可選取的文字顯示，不做成連結：項目頁在沙箱裡，另開的分頁用不了 Google 服務。',
+  ].join('\n'),
+  guide: [
+    '1. 先到平台的「我的連線」連結你的 Google 帳號。沒連結時畫面會直接顯示平台的說明，並提醒到哪裡連結。',
+    '2. 貼上你自己的 Google 試算表網址，按「讀取前 10 列」，畫面顯示試算表標題與第一張工作表的前 10 列（純文字）。',
+    '3. 讀取成功後，填入要新增的內容（每欄一格），按「新增一列」。畫面會先列出內容請你確認，確認後才寫入。',
+    '4. 如果顯示「可能已經寫入」，請先到 Google 試算表捲到最下面確認（新的一列加在資料最下方，不在前 10 列），不要直接重按。畫面會附上試算表網址，複製後貼到瀏覽器新分頁開啟。',
+    '5. 新增成功時，畫面會顯示 Google 回報的實際寫入範圍。資料如果不是從 A 欄開始（A 欄是空的），示範會拒絕寫入並說明；寫入範圍不是從 A 欄開始時會提醒你檢查。',
+    '6. 授權是整包的：同意後這個平台能讀寫你的所有試算表。這個項目只會處理你貼上的那一份。',
+    '7. 新增處理中請不要重新整理或關閉頁面；切到別的分頁沒關係，畫面與結果都會留著。',
+  ].join('\n'),
+};

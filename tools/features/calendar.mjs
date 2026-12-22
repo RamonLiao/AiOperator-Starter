@@ -1,0 +1,63 @@
+// 能力：Google 日曆。新增一個行程（台北時間、不邀請任何人），並列出接下來的 10 個行程。
+export default {
+  id: 'calendar',
+  tab: 'Google',
+  tab_note: '在平台上，要先到「我的連線」連結你的 Google 帳號，這一頁的功能才用得了。本機預覽沒有「我的連線」這一頁，要在 aiop.local.json 填 Google access token（做法見 README〈Google 連線〉）。沒連結時表單照樣可以填，按下送出後由平台判斷並回說明。Google 權限是整包授權：同意後，這個平台能用到那一類權限涵蓋的所有資料，不只限於這個項目要處理的那一份（各功能的說明有寫細節）。',
+  label: 'Google 日曆',
+  summary: '示範用使用者連結的 Google 帳號在主要日曆新增行程（台北時間，不邀請任何人、不寄通知），並列出接下來的 10 個行程；建立後直接顯示該行程，結果不確定時可用行程代號查詢有沒有建立；重送同一份內容（沒有重新整理頁面、內容沒改過時）不會重複建立。',
+  needs: ['google_api'],
+  endpoints: [
+    { method: 'GET', path: '/events', kind: 'read', conn: 'gcal' },
+    { method: 'GET', path: '/event', kind: 'read', conn: 'gcal' },
+    { method: 'POST', path: '/events', kind: 'write', conn: 'gcal' },
+  ],
+  google_scopes: ['calendar.events'],
+  network_allow: [],
+  env: [],
+  local: { kind: 'remote', preview: '本機在 `aiop.local.json` 填 Google access token 才會連到真的 Google；沒填只會看到「請先連結 Google」', test: '使用者在「我的連線」授權、權限範圍，須在測試機驗' },
+  schema: {
+    request: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: 'POST /events 請求',
+      type: 'object',
+      required: ['title', 'date', 'start_time', 'end_time', 'event_id'],
+      additionalProperties: false,
+      properties: {
+        title: { type: 'string', minLength: 1, maxLength: 200, description: '行程標題，不含換行與控制字元', examples: ['和客戶開會'] },
+        date: { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$', description: '日期（台北時間），要是真的有這一天', examples: ['2026-12-14'] },
+        start_time: { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: '開始時間 HH:MM（24 小時制，台北時間）', examples: ['09:00'] },
+        end_time: { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: '結束時間 HH:MM，必須晚於開始時間（同一天內）', examples: ['10:30'] },
+        event_id: { type: 'string', pattern: '^[a-v0-9]{5,1024}$', description: '行程代號，由前端對每份內容產生；同一份內容重送要用同一個，Google 靠它去重', examples: ['0123456789abcdef0123456789abcde0'] },
+      },
+    },
+    response: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: 'POST /events 回應',
+      type: 'object',
+      required: ['created', 'event'],
+      additionalProperties: false,
+      properties: {
+        created: { type: 'boolean', description: '成功時一定是 true；Google 回 409（代號已存在）時要再查該行程，狀態不是已刪除（cancelled）才算已建立' },
+        event: { type: ['object', 'null'], description: '剛建立的行程：title、all_day、date、end_date、start_time、end_time（台北時間）、link（Google 日曆網址或 null）；讀不懂時是 null' },
+      },
+    },
+  },
+  skill: [
+    '- `GET /events`（`read`，`conn: gcal`）：列出主要日曆「現在起」的前 10 個行程（展開重複行程、依開始時間排序），回 `{events: [{title, all_day, date, end_date, start_time, end_time}]}`。時間一律換成台北時間；全天行程的 `end_date` 已是含的最後一天，`start_time`／`end_time` 是 `null`；只轉出這些畫面用的欄位，與會者、說明、會議連結都不轉出。',
+    '- `POST /events`（`write`，`conn: gcal`）：收 `{title, date, start_time, end_time, event_id}`，新增行程，回 `{created: true, event}`（`event` 是剛建好的行程，欄位同 `GET /events` 加 `link`，網址不是 `https://www.google.com/calendar/` 開頭就是 `null`；讀不懂時整個是 `null`）。時區固定 `Asia/Taipei`（不依賴系統時區）；不放與會者、`sendUpdates=none`，不邀請任何人、不寄通知；結束時間必須晚於開始時間（同一天內）；多出來的欄位一律 400。',
+    '- 去重靠 Google 的自訂行程 id：前端對「去頭尾空白後實際送出的內容」產生一個 `event_id`（a–v 與 0–9，長度 5–1024），同一份內容重送沿用同一個、內容改了就換新的；Google 回 409（id 已存在）時，後端用同一個 id 查 `events.get`：已刪除的行程 `status` 是 `cancelled`、id 仍算「已存在」，所以只有 `status` 不是 `cancelled` 才當成功（回 `{created: true, event}`）；是 `cancelled` 回 409（`detail` 物件，`reason: event_cancelled`、`no_connect_hint: true`），前端換新的 `event_id`、使用者再按一次即可；查詢失敗回 502「無法確定…可能已建立」。只有建立的 409 這樣處理，讀取的 409 仍是錯誤。',
+    '- `GET /event?event_id=<代號>`（`read`，`conn: gcal`）：用 `events.get`（scope `calendar.events` 可用）查本項目建立的行程，回 `{found, event}`；不存在（404、410）或已刪除（`cancelled`）是 `found: false`。`event_id` 只收本項目產生的格式（a–v、0–9，5–1024 字），其他 400、不發請求。新增清單只列「現在之後」的 10 筆，剛建的行程（例如已過的時間）不一定看得到，所以建立成功直接顯示該行程，結果不確定時按「確認有沒有建立」用這支查。',
+    '- 表單預設時間是台北時間下一個整點起 1 小時（22 點時是 23:00–23:59，23 點時是隔天 00:00–01:00），不是今天 09:00。',
+    '- `event_id` 只存在前端記憶體：切換分頁時面板只隱藏、不卸載，所以不會遺失；重新整理或關閉頁面就會遺失，之後同一份內容會當成新的行程，訊息與說明都要寫明這個前提，不能承諾「重送一定不會重複」。',
+    '- 只送一次、不自動重試；逾時、5xx、送出後連線中斷、讀不懂的回應，訊息說「這個行程可能已建立」，請使用者先按「確認有沒有建立」。連線根本沒建立與 Google 明確拒絕不說這句。確認鈕跟著同一個行程代號：出現過不確定結果後，再按一次得到明確失敗（403、503、連線 409）也不消失，並提醒先確認上一次；確認有結果、新增成功、行程已被刪除換新代號、或改了內容換成新代號才歸零。',
+    '- 權杖在請求標頭 `X-Aip-Conn-google`，由 `backend/google_api.py` 的 `google_token`／`google_call` 處理（`google_call` 的 `accept=(409,)` 讓建立時的 409 回空的 `Accepted`，由後端再查 `events.get` 判斷）：沒連結回 409（`detail` 是給使用者看的中文，前端直接顯示並補一句到「我的連線」連結，不要比對文字來分支）；Google 錯誤對應成固定中文，不轉出原文。行程標題不寫 log。',
+    '- 前端新增前先顯示標題、日期、時間（台北時間）並確認；預設日期用 `Asia/Taipei` 算，不用瀏覽器的本機時區。',
+  ].join('\n'),
+  guide: [
+    '1. 先到平台的「我的連線」連結你的 Google 帳號。沒連結時畫面會直接顯示平台的說明，並提醒到哪裡連結。',
+    '2. 畫面會列出你主要日曆接下來的 10 個行程（台北時間）。清單只列「現在之後」的行程，已經過去的時間不會出現在清單裡。',
+    '3. 填標題、日期、開始與結束時間（預設是下一個整點起 1 小時），按「新增行程」，確認內容後才會建立。行程不會邀請任何人，也不會寄通知。建立成功後畫面會直接顯示這個行程與它的網址（複製後貼到瀏覽器新分頁開啟）。',
+    '4. 如果顯示「可能已建立」，請先按「確認有沒有建立」，畫面會回答「已經建立」或「沒有建立」；沒有重新整理頁面、內容也沒改過時，用同一份內容再按一次不會重複建立；重新整理頁面或改了內容，就會當成新的行程。',
+    '5. 新增處理中請不要重新整理或關閉頁面；切到別的分頁沒關係，畫面與結果都會留著。',
+  ].join('\n'),
+};

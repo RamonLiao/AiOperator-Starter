@@ -1,7 +1,73 @@
 # AI 營運官 項目開發新手包
 
+<!-- demo:start -->
+## 先看這裡
+
+### 這包是什麼
+
+`platform_demo`（平台能力示範）把平台的 15 種能力各做一個例子。它是示範，整包不能直接上傳，代號 `platform_demo` 也不能拿去上架。
+
+### 兩種開工方式
+
+- 用到平台能力、Google、LINE、外部服務：`npm run pick -- <代號> --with <能力,能力>`，從 `platform_demo` 挑出需要的能力。
+- 從最小範例開始：`npm run new -- <代號>`，複製 `daily_note`（每日筆記，只用到資料存放與文字生成（LLM））。
+
+做好後用 `npm run pack -- <代號>` 打成 zip，上傳的是這個 zip。
+
+### 安裝與預覽
+
+```bash
+npm install
+npm run preview -- platform_demo
+```
+
+打開 <http://localhost:5170>。第一次會安裝前端套件並建立 Python 環境，要等一下。
+
+本機預覽時想用 curl 直接試 API，要帶標頭 `X-Aiop-Frame: 1`，否則回 403「請從工具頁操作」（也不要帶其他網站的 `Origin`）；例：`curl -H 'X-Aiop-Frame: 1' http://localhost:5170/v1/vendor/platform_demo/setting`。
+
+### 挑能力做自己的項目
+
+```bash
+npm run pick -- --list
+npm run pick -- my_item --with kv,files
+npm run preview -- my_item
+```
+
+- `npm run pick` 只留你挑的能力，權限、網域、環境變數也只留對應的部分。
+- 挑出的項目附的是示範截圖（`docs/screenshots/`），上架前須換成自己項目的畫面。
+- 想手動移除某個能力，照 [能力對照與移除.md](能力對照與移除.md)。
+
+### 測試與打包
+
+```bash
+npm run test -- my_item
+npm run pack -- my_item
+```
+
+`npm run pack` 產出的 zip（`<代號>-<版本>.zip`）放在你執行指令的資料夾，也就是工作區根目錄，不在項目資料夾裡。
+
+### 上傳 AiHub
+
+步驟見文件站〈上架流程（部署在平台）〉：https://testaierp.tw66.com.tw/documents/platform-flow.html
+
+上傳前：
+
+- 項目代號全平台唯一，不能用 `platform_demo`。
+- `manifest.yaml` 的 `display_name`、`short_desc`、`domain`、`subdomain`、`pain`、`vendor`、`contact` 是示範值，須改成自己的。
+- 環境變數須在部署前填好（`env.example` 列出有哪些）。上架後要改環境變數，就得加版號（`manifest.yaml` 的 `version`），重新走一次上架。
+- 五種 Google 權限是整包授權，你的項目只留用得到的。
+- `drive.file` 以整個平台為單位，程式加的標記只用來篩選，不是安全隔離。
+- 上傳 AiHub 後的掃描會出現「程式中出現外部網域」警告（Google、TDX），不影響結果；本機打包不會出現，沒用到這些服務的項目也不會有。
+
+本機與測試機各驗什麼，逐項見 [能力對照與移除.md](能力對照與移除.md)：
+
+- 本機完整可試：個人設定與公司公告、上傳、保存與刪除檔案、網頁抓取、CSV 下載與三種畫面
+- 沒填金鑰時用假資料（金鑰填在項目資料夾的 `cap.local.env`，不是 `env.local`）：圖片文字辨識（OCR）、地點搜尋、網頁搜尋
+- 須在測試機驗：文字生成（LLM）、Google 日曆、Google 雲端硬碟、Google 表單、Gmail 寄信、Google 試算表、LINE 傳訊息、外部服務（TDX 高鐵車站）（本機沒填自己的金鑰或 token 時連不到真服務）
+<!-- demo:end -->
+
 在自己電腦上開發、預覽、測試「AI 營運官」服務項目，打包成 zip 後上傳到 Hub。
-內附三個範例項目：`daily_note`（每日筆記，用平台的儲存空間與 LLM 能力，可一行指令複製成自己的項目）、`drive_folders`（雲端硬碟資料夾，示範 Google 連線）和 `file_inbox`（檔案收件匣，示範大檔上傳與檔案存放）。
+內附四個範例項目：`platform_demo`（平台能力示範，見上方〈先看這裡〉）、`daily_note`（每日筆記，用平台的儲存空間與 LLM 能力，可一行指令複製成自己的項目）、`drive_folders`（雲端硬碟資料夾，示範 Google 連線）和 `file_inbox`（檔案收件匣，示範大檔上傳與檔案存放）。
 
 開發者文件站：https://testaierp.tw66.com.tw/documents.html（正式站上線後改為 https://aierp.tw66.com.tw/documents.html）
 

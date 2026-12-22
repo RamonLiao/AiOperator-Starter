@@ -92,12 +92,12 @@ test.describe('J Google 連線範例 drive_folders', () => {
     await expectRejected(app, ITEM, { conn: { google: 'tok-ok-3', slack: 'x' } }, ['conn 有不認得的鍵', 'slack'], ['tok-ok-3'])
   })
 
-  test('J8 aiop.local.json 有 token 時 pack：exit 0、無警告，zip 不含 aiop.local.json、輸出不含 token', async ({ app }) => {
+  test('J8 aiop.local.json 有 token 時 pack：exit 0、除示範值提醒外無警告，zip 不含 aiop.local.json、輸出不含 token', async ({ app }) => {
     writeLocal(app, ITEM, { conn: { google: 'tok-not-in-zip-4' } })
     const r = await app.run(['pack', '--', ITEM])
     expect(r.code, r.out).toBe(0)
     expect(zips(app.dir), r.out).toEqual([`${ITEM}-1.0.0.zip`])
-    expect(r.out).not.toContain('警告:')
+    expect(r.out.split(/(?=警告:)/).filter((s) => s.startsWith('警告:') && !s.includes('還是示範項目')), r.out).toEqual([])
     expect(r.out).not.toContain('tok-not-in-zip-4')
     const names = zipNames(path.join(app.dir, `${ITEM}-1.0.0.zip`))
     expect(names).toContain('manifest.yaml')

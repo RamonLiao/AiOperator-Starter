@@ -5,8 +5,8 @@ import { test, expect, zipNames } from './fixtures/base.js'
 const ITEM = 'cap_tool'
 const DOC = 'platform-interface.html'
 
-// 每條警告以「警告:」開頭；取出各條（到下一條或結尾）
-const warnings = (out) => out.split(/(?=警告:)/).filter((s) => s.startsWith('警告:'))
+// 每條警告以「警告:」開頭；取出各條（到下一條或結尾）。「還是示範項目 … 的內容／畫面」是示範值提醒，與 cap 提醒無關，不算
+const warnings = (out) => out.split(/(?=警告:)/).filter((s) => s.startsWith('警告:') && !s.includes('還是示範項目'))
 const zips = (dir) => fs.readdirSync(dir).filter((n) => n.endsWith('.zip'))
 
 // 第二版起平台要求 CHANGELOG.md；新項目 0.1.0 缺檔時補上，讓測試專注在 cap 提醒
@@ -93,11 +93,11 @@ test.describe('I 打包前 cap 提醒', () => {
     expect(r.out).not.toContain('crm-secret-999')
   })
 
-  test('I4 new 原樣直接打包：沒有任何警告，exit 0', async ({ app }) => {
+  test('I4 new 原樣直接打包：除了示範值提醒，沒有任何警告，exit 0', async ({ app }) => {
     await newItem(app)
     const r = await app.run(['pack', '--', ITEM])
     expect(r.code, r.out).toBe(0)
-    expect(r.out).not.toContain('警告:')
+    expect(warnings(r.out), r.out).toEqual([])
     expect(zips(app.dir).length, r.out).toBe(1)
   })
 
@@ -153,7 +153,7 @@ test.describe('I 打包前 cap 提醒', () => {
     const r = await app.run(['pack', '--', ITEM])
     expect(r.code, r.out).toBe(0)
     expect(zips(app.dir).length, r.out).toBe(1)
-    expect(r.out).not.toContain('警告:')
+    expect(warnings(r.out), r.out).toEqual([])
   })
 
   test('I8 名稱含 AZURE 一詞（AZURE_OPENAI_KEY）略過，不提醒', async ({ app }) => {
@@ -162,7 +162,7 @@ test.describe('I 打包前 cap 提醒', () => {
     const r = await app.run(['pack', '--', ITEM])
     expect(r.code, r.out).toBe(0)
     expect(zips(app.dir).length, r.out).toBe(1)
-    expect(r.out).not.toContain('警告:')
+    expect(warnings(r.out), r.out).toEqual([])
   })
 
   test('I9 同一服務 7 個名稱：只一條警告，列前 5 個並註明「等 7 個」', async ({ app }) => {

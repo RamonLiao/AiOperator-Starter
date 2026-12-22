@@ -1,0 +1,66 @@
+// 能力：資料存放。個人設定（每人一份）與公司公告（只有公司管理員能改，條件寫入避免互蓋）。
+export default {
+  id: 'kv',
+  tab: '資料存放',
+  label: '個人設定與公司公告',
+  summary: '示範用平台的資料存放保存「個人設定」與「公司公告」：公告用版本做條件寫入，兩人同時改不會互蓋，且只有公司管理員能改。',
+  needs: ['kv'],
+  endpoints: [
+    { method: 'GET', path: '/setting', kind: 'read' },
+    { method: 'PUT', path: '/setting', kind: 'write' },
+    { method: 'DELETE', path: '/setting', kind: 'write' },
+    { method: 'GET', path: '/notice', kind: 'read' },
+    { method: 'PUT', path: '/notice', kind: 'write' },
+  ],
+  google_scopes: [],
+  network_allow: [],
+  env: [],
+  local: { kind: 'full', preview: '本機存在 `.aiop-data/kv.json`，行為與平台相同', test: '兩位管理員同時改公司公告的衝突，須用兩個帳號在測試機驗' },
+  schema: {
+    request: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: 'PUT /notice 請求',
+      type: 'object',
+      required: ['text', 'version'],
+      additionalProperties: false,
+      properties: {
+        text: { type: 'string', maxLength: 500, description: '公告內容，最多 500 字', examples: ['本週五提早下班'] },
+        version: {
+          type: ['string', 'null'],
+          description: '上次讀到的版本（原樣傳回）；null 代表還沒有公告、只在沒有時建立',
+          examples: ['"3"'],
+        },
+      },
+    },
+    response: {
+      $schema: 'https://json-schema.org/draft/2020-12/schema',
+      title: 'GET／PUT /notice 回應',
+      type: 'object',
+      required: ['text', 'version', 'can_edit'],
+      additionalProperties: false,
+      properties: {
+        text: { type: 'string', description: '公告內容；還沒有公告時是空字串', examples: ['本週五提早下班'] },
+        version: { type: ['string', 'null'], description: '目前版本；還沒有公告時是 null', examples: ['"3"'] },
+        can_edit: { type: 'boolean', description: '目前這位使用者能不能改公告（只有公司管理員）', examples: [true] },
+      },
+    },
+  },
+  skill: [
+    '- `GET /setting`（`read`）：讀個人設定，回 `{text}`；還沒存過回空字串。每位員工各一份。',
+    '- `PUT /setting`（`write`）：存個人設定，收 `{text}`（最多 500 字），回 `{ok: true}`。個人資料只有本人會改，直接覆寫。',
+    '- `DELETE /setting`（`write`）：刪除個人設定，回 `{ok: true}`；本來就沒有也成功。',
+    '- `GET /notice`（`read`）：讀公司公告，回 `{text, version, can_edit}`。`version` 是平台給的版本（還沒有公告時是 `null`），`can_edit` 表示這位使用者是不是公司管理員。',
+    '- `PUT /notice`（`write`）：存公司公告，收 `{text, version}`（`text` 最多 500 字）。只有公司管理員能存：身分標頭 `X-Aip-Company-Admin` 必須恰為 `1`，其他一律 403。`version` 是 `null` 時帶 `If-None-Match: *` 只在沒有時建立，否則帶 `If-Match: <version>`；版本不符回 409「這份公告已被別人更新，請重新載入後再儲存。」，畫面要保留使用者輸入的內容。',
+    '- key 與值：個人 `setting:default`、公司 `notice:main`，值都是 `{"schema_version": 1, "text": "..."}`；讀到舊版的純字串也要能顯示。',
+    '- 公司資料平台不分管理員，所有員工都能讀寫；「只有管理員能改」要自己檢查身分標頭（只認恰為 `1`），且身分不能取自請求 body。',
+    '- 寫入遇到平台 5xx、連線失敗或逾時，結果不確定：後端回 503（`detail` 為 `{reason: "write_uncertain", message}`，前端用 `reason` 判斷、不比對文字）「無法確定這次儲存是否完成。請按「載入目前已存的內容」確認，再決定要不要重存。」，不要說失敗，也不自動重送；畫面在錯誤旁放「載入目前已存的內容」按鈕，讀回後唯讀顯示（與草稿相同就說「已經存好了，不用再存」），不動使用者的草稿，公告再存要帶讀回的新版本；讀取遇到 5xx 才說「請稍後再試」。`invalid_token` 一律轉成 503 並請使用者重新整理頁面。',
+    '- 儲存、刪除、讀取互斥：任何一個進行中，其他鈕都停用；寫入進行中輸入框也停用（儲存中繼續打的字不會被當成已儲存，刪除完成時也不會被清掉），完成後把焦點還給「儲存」鈕。',
+    '- 畫面要等讀取成功才開放儲存與刪除（讀取中或失敗時停用，失敗要顯示原因與重新載入）；晚到的讀取結果不能蓋掉使用者已輸入的內容。',
+  ].join('\n'),
+  guide: [
+    '1. 「個人設定」：輸入一段文字按「儲存設定」，重新整理後還在；每位員工各自一份，別人看不到。按「刪除設定」會先請你確認。',
+    '2. 「公司公告」：全公司看到同一份。只有公司管理員看得到輸入框與「儲存公告」；其他人只能閱讀，畫面會說明原因。',
+    '3. 儲存或刪除進行中，輸入框與其他按鈕會暫時停用，做完才恢復，請等它完成。',
+    '4. 兩位管理員同時改時，後按儲存的人會看到「已被別人更新」，你輸入的內容仍保留。按「載入最新內容」看對方存了什麼，再決定要不要覆蓋。',
+  ].join('\n'),
+};

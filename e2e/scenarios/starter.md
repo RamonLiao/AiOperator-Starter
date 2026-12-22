@@ -100,7 +100,7 @@ H9–H13 來源：2026-12-11 使用者裁定（確認框顯示預估金額、Esc
 | I1 | `network.allow` 列 `api.openai.com`、`api.search.brave.com`、`places.googleapis.com` 與自家網域 `api.my-crm.example.com` | exit 0、產出 zip；三條 `manifest.yaml` 警告分別建議 `/cap/llm`＋`/cap/ocr`、`/cap/search`、`/cap/places`，每條附 `platform-interface.html` 連結；自家網域不警告 |
 | I2 | `network.allow` 同一主機列兩次（大小寫不同，如 `api.openai.com`、`API.OpenAI.com`） | 只警告一次 |
 | I3 | `env.example` 有 `OPENAI_API_KEY=sk-fake-123`、`export BRAVE_SEARCH_API_KEY=`、`# GOOGLE_PLACES_API_KEY=x`（註解）、`MY_CRM_API_KEY=crm-secret-999` | exit 0、產出 zip；`env.example` 警告兩條（OPENAI_API_KEY→`/cap/llm`、BRAVE_SEARCH_API_KEY→`/cap/search`）；註解行與自家金鑰不警告；輸出不含 `sk-fake-123`、`crm-secret-999` |
-| I4 | 沒有 `network`、`env.example` 不含平台金鑰（`npm run new` 原樣） | 沒有任何「警告:」，exit 0 |
+| I4 | 沒有 `network`、`env.example` 不含平台金鑰（`npm run new` 原樣） | 沒有「警告:」（「還是示範項目 … 的內容／畫面」的示範值提醒除外），exit 0 |
 | I5 | `network.allow` 列 `api.openai.com` 且另列不合格式的 `bad_host.example.com` | 先印 OpenAI 警告，再印「未產出 zip」錯誤；exit 1、沒有 zip |
 | I6 | `env.example` 有 `OPENAI_MODEL=gpt-x`、`MY_OPENAI_TOKEN=tok-secret-1`、`BRAVE_X=1`、`PLACES_ID=abc` | exit 0、產出 zip；三條 `env.example` 警告：一條列出 `OPENAI_MODEL`、`MY_OPENAI_TOKEN`（含「自備 OpenAI」與 `/cap/llm`）、一條列出 `BRAVE_X`（`/cap/search`）、一條列出 `PLACES_ID`（`/cap/places`）；輸出不含 `tok-secret-1` |
 | I7 | `env.example` 只有 `XOPENAI_KEY=1`、`OPENAIKEY=1`、`OPENAI2_KEY=1` | 沒有任何「警告:」，exit 0、產出 zip |
@@ -124,7 +124,7 @@ I6–I9 來源：2026-12-11 探索報告（規則改成與上架掃描採用版�
 | J5 | `aiop.local.json` 寫成 `{"conn":"tok-should-not-echo-1"}` → `npm run preview -- drive_folders` | 啟動前結束、exit 1；輸出含「aiop.local.json 的 conn 必須是」；輸出不含 `tok-should-not-echo-1`；沒有印出「已啟動」 |
 | J6 | `aiop.local.json` 寫成 `{"conn":{"google":"tok should-not-echo-2"}}`（值含空白）；另一輪寫成 `{"conn":{"google":""}}` | 兩輪都啟動前結束、exit 1；輸出含「conn.google 必須是」與「可見 ASCII」；輸出不含 `should-not-echo-2` |
 | J7 | `aiop.local.json` 寫成 `{"conn":{"google":"tok-ok-3","slack":"x"}}` | 啟動前結束、exit 1；輸出含「conn 有不認得的鍵」與「slack」；輸出不含 `tok-ok-3` |
-| J8 | `drive_folders/aiop.local.json` 寫成 `{"conn":{"google":"tok-not-in-zip-4"}}` → `npm run pack -- drive_folders` | exit 0、產出 `drive_folders-1.0.0.zip`、沒有「警告:」；zip 內有 `manifest.yaml`、沒有 `aiop.local.json`；指令輸出不含 `tok-not-in-zip-4` |
+| J8 | `drive_folders/aiop.local.json` 寫成 `{"conn":{"google":"tok-not-in-zip-4"}}` → `npm run pack -- drive_folders` | exit 0、產出 `drive_folders-1.0.0.zip`、沒有「警告:」（示範值提醒除外）；zip 內有 `manifest.yaml`、沒有 `aiop.local.json`；指令輸出不含 `tok-not-in-zip-4` |
 | J9 | `daily_note/aiop.local.json` 寫成 `{"conn":{"google":"tok-daily-5"}}` → `npm run preview -- daily_note` → 輸入筆記按「儲存」 | 顯示「已儲存」；終端機沒有「提示:」、也不含 `tok-daily-5` |
 
 裁定（不測）：`aiop.local.json` 填了 token 之後的路徑（後端帶著連線標頭呼叫 Google、Google 拒絕假 token 顯示「Google 授權已失效，請重新連結 Google 後再試」）依賴外網，不寫成 e2e，由閘道與範例的單元測試涵蓋；名稱 101 字與控制字元的錯誤句使用者從輸入框打不出來（輸入框上限 100 字、單行），不寫成 e2e，由範例測試涵蓋；提示在第一次呼叫 Google 連線的 API 時才印、不是啟動時（設計）；`{"conn":{}}` 視同沒填（設計）；執行中改 `aiop.local.json` 不生效、要重啟（README 已寫）。

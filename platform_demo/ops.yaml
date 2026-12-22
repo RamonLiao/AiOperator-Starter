@@ -1,0 +1,54 @@
+prefix: /v1/vendor/platform_demo
+endpoints:
+  # 個人設定與公司公告
+  - { method: GET, path: /setting, kind: read }
+  - { method: PUT, path: /setting, kind: write }
+  - { method: DELETE, path: /setting, kind: write }
+  - { method: GET, path: /notice, kind: read }
+  - { method: PUT, path: /notice, kind: write }
+  # 上傳、保存與刪除檔案
+  - { method: POST, path: /files/inspect, kind: write }
+  - { method: POST, path: /files/keep, kind: write }
+  - { method: POST, path: /files/discard, kind: write }
+  - { method: POST, path: /files/remove, kind: write }
+  - { method: GET, path: /files/saved, kind: read }
+  - { method: GET, path: /files/pending, kind: read }
+  # 網頁抓取
+  - { method: POST, path: /fetch, kind: paid, est_usd: 0.01 }
+  # 文字生成（LLM）
+  - { method: POST, path: /llm, kind: paid, est_usd: 0.01, cap_est_usd: 0.002 }
+  # 圖片文字辨識（OCR）
+  - { method: POST, path: /ocr, kind: paid, est_usd: 0.01, cap_est_usd: 0.006 }
+  # 地點搜尋
+  - { method: POST, path: /places, kind: paid, est_usd: 0.01, cap_est_usd: 0.032 }
+  # 網頁搜尋
+  - { method: POST, path: /search, kind: paid, est_usd: 0.01, cap_est_usd: 0.005 }
+  # Google 日曆
+  - { method: GET, path: /events, kind: read, conn: gcal }
+  - { method: GET, path: /event, kind: read, conn: gcal }
+  - { method: POST, path: /events, kind: write, conn: gcal }
+  # Google 雲端硬碟
+  - { method: GET, path: /folders, kind: read, conn: gdrive }
+  - { method: POST, path: /folders, kind: write, conn: gdrive }
+  # Google 表單
+  - { method: POST, path: /forms, kind: write, conn: gdrive }
+  # Gmail 寄信
+  - { method: POST, path: /mail, kind: write, conn: gmail }
+  # Google 試算表
+  - { method: POST, path: /sheet/read, kind: read, conn: gsheets }
+  - { method: POST, path: /sheet/append, kind: write, conn: gsheets }
+  # LINE 傳訊息
+  - { method: GET, path: /line/bot, kind: read, conn: line }
+  - { method: POST, path: /line/push, kind: write, conn: line }
+  # 外部服務（TDX 高鐵車站）
+  - { method: GET, path: /stations, kind: read }
+  # CSV 下載與三種畫面
+  - { method: GET, path: /samples, kind: read }
+  - { method: GET, path: /samples/export, kind: read }
+# Google 權限：只列有用到的；權限是整包授權，不分端點
+google_scopes:
+  - calendar.events
+  - drive.file
+  - forms.body
+  - gmail.send
+  - spreadsheets

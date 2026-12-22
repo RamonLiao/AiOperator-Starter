@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backend import drive as drive_mod  # noqa: E402
 from backend import router as router_mod  # noqa: E402
 
-TOKEN = "ya29.fake-token-for-tests"
+TOKEN = "fake-token-for-tests"
 H = {
     "X-Aip-Mid": "1001",
     "X-Aip-Staffid": "7",

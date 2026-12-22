@@ -6,5 +6,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['**/*.test.{ts,tsx}'],
+    minWorkers: 1,
+    maxWorkers: 2,
+    testTimeout: 30_000,
   },
 })

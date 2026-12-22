@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { readManifest, readOps, readNetwork, validateManifest, readManifestFields, checkManifestFields, checkOpsLikeUpload } from './preview/manifest.mjs';
 import { loadCapabilities } from './capabilities.mjs';
 import { capHintWarnings } from './cap-hint.mjs';
+import { sampleResidueWarnings } from './sample-residue.mjs';
 import { ZIP_LIMITS, checkRequirements, fileRuleProblems, checkPackageJsonDeps, checkLockfile } from './preview/platform-rules.mjs';
 
 // 與上架掃描 S1 的必填檔同（requirements.txt 不在 S1 清單，但 S7 缺它會失敗，見下方 missing 的額外檢查）
@@ -190,6 +191,8 @@ export function pack(itemDir, outDir = '.', { log = console.log } = {}) {
     if (!upload.ok) problems.push(e.message); // ops.yaml 不過時上面沒讀 network，格式錯誤在這裡補報
   }
   for (const w of capHintWarnings(root, network, caps)) log('警告:' + w);
+  // 還帶著示範項目的名稱、聯絡方式、截圖 → 提醒改掉（只警告不擋）
+  for (const w of sampleResidueWarnings(root)) log('警告:' + w);
   if (problems.length) throw new Error('項目內容不符平台上架規則,未產出 zip:\n  ' + problems.join('\n  '));
 
   // 上傳與部署兩關都要過,取較嚴的值

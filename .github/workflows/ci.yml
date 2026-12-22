@@ -75,6 +75,56 @@ jobs:
           assert not any('node_modules' in n or n.endswith('env.local') or n.endswith('aiop.local.json') for n in names), names
           print(zips[0], len(names), 'files')
           PY
+  platform-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm install
+      - run: npm run test -- platform_demo
+      - run: npm run pack -- platform_demo
+      - name: 檢查 zip 內容
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          zips = glob.glob('platform_demo*.zip') + glob.glob('dist/*.zip')
+          assert zips, '找不到 pack 產生的 zip'
+          names = zipfile.ZipFile(zips[0]).namelist()
+          assert 'manifest.yaml' in names, names
+          assert not any('node_modules' in n or n.endswith('env.local') or n.endswith('aiop.local.json') for n in names), names
+          print(zips[0], len(names), 'files')
+          PY
+  pick-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: npm install
+      - run: npm run pick -- --list
+      - run: npm run pick -- ci_item --with kv,line
+      - run: npm run test -- ci_item
+      - run: npm run pack -- ci_item
+      - name: 檢查 zip 內容
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          zips = glob.glob('ci_item*.zip') + glob.glob('dist/*.zip')
+          assert zips, '找不到 pack 產生的 zip'
+          names = zipfile.ZipFile(zips[0]).namelist()
+          assert 'manifest.yaml' in names, names
+          assert not any('node_modules' in n or n.endswith('env.local') or n.endswith('aiop.local.json') for n in names), names
+          print(zips[0], len(names), 'files')
+          PY
   e2e:
     runs-on: ubuntu-latest
     steps:

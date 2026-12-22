@@ -18,7 +18,7 @@ from backend import router as router_mod  # noqa: E402
 
 CALLBACK = "http://platform.test/cb"
 TOKEN = "tok-for-tests"
-FILE_ID = "01234567-89ab-7cde-8f01-23456789abcd"
+FILE_ID = "00000000-0000-7000-8000-00000000000a"
 H = {
     "X-Aip-Mid": "1001",
     "X-Aip-Staffid": "7",

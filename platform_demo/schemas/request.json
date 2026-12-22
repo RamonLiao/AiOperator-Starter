@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PUT /notice 請求",
+  "type": "object",
+  "required": [
+    "text",
+    "version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "text": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "公告內容，最多 500 字",
+      "examples": [
+        "本週五提早下班"
+      ]
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "上次讀到的版本（原樣傳回）；null 代表還沒有公告、只在沒有時建立",
+      "examples": [
+        "\"3\""
+      ]
+    }
+  }
+}

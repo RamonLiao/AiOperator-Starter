@@ -1,0 +1,13 @@
+name: platform_demo
+version: 1.1.1
+display_name: 平台能力示範
+domain: 辦公與行政
+subdomain: 表單與跨系統流程
+short_desc: 示範平台各項能力怎麼用，可挑出需要的做成自己的項目
+pain: 不知道平台有哪些能力、各自怎麼接，上手前要翻遍文件
+vendor: example-studio
+contact: dev@example.com
+shell: "1"
+network:
+  allow:
+    - tdx.transportdata.tw

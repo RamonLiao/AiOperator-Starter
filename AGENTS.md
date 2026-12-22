@@ -2,7 +2,7 @@
 
 這份檔案給在這個資料夾工作的 AI 開發工具（Claude Code、Cursor、Codex 等）讀。人類開發者請看 `README.md`。
 
-這個 repo 是「AI 營運官」服務項目（部署在平台）的開發新手包：`aiop/` 是平台的本機預覽與打包工具，`daily_note/`、`drive_folders/` 與 `file_inbox/` 是範例項目。你的工作是在這裡做出一個新的服務項目，本機預覽與測試都過，最後打成上傳用的 zip。
+這個 repo 是「AI 營運官」服務項目（部署在平台）的開發新手包：`aiop/` 是平台的本機預覽與打包工具，`platform_demo/`（平台能力示範）、`daily_note/`、`drive_folders/` 與 `file_inbox/` 是範例項目。你的工作是在這裡做出一個新的服務項目，本機預覽與測試都過，最後打成上傳用的 zip。
 
 ## 開工前
 
@@ -14,7 +14,8 @@
 
 ```bash
 npm install                        # 第一次
-npm run new -- <代號>               # 從 daily_note 複製出新項目並換名
+npm run new -- <代號>               # 從最小範例 daily_note 複製出新項目並換名（只帶資料存放與 LLM）
+npm run pick -- <代號> --with <能力,能力>   # 從 platform_demo 只挑需要的平台能力做新項目（npm run pick -- --list 看有哪些）
 npm run dev -- <代號>               # 開發，畫面熱更新（限制較寬鬆）
 npm run preview -- <代號>           # 上傳前驗收，工具頁的沙箱與內容安全限制與平台相同
 npm run preview:docker -- <代號>    # 同 preview，但後端在 Docker 容器跑，對外只通 network.allow（需要 Docker）
@@ -24,11 +25,19 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 
 代號規則：`^[a-z][a-z0-9_]{2,63}$`。資料夾名稱必須等於 `manifest.yaml` 的 `name`。
 
+### 用到平台能力時：先用 `npm run pick`
+
+需求用到平台能力（資料存放、檔案存放、搜尋、LLM、OCR、Google、外部服務等）時，做新項目先跑 `npm run pick -- <代號> --with <能力>`，不要從 `daily_note` 複製再自己補（它只帶資料存放與 LLM）。`pick` 只留你挑的能力，`ops.yaml` 的端點與 Google 權限、`manifest.yaml` 的網域、`env.example` 的環境變數也只留對應的部分。能力與用到的檔案見 `能力對照與移除.md`。
+
+- 示範項目 `platform_demo/` 的共用檔（`ops.yaml`、`manifest.yaml`、`env.example`、`backend/router.py`、`frontend/registry.ts`、`SKILL.md`、`docs/使用者說明.md`、`schemas/`，以及 `CHANGELOG.md` 標記之間的能力清單）、`能力對照與移除.md` 與 README 的〈先看這裡〉由產生器產生：只有在維護示範項目本身時才需要改 `tools/features/<能力>.mjs` 並執行 `npm run demo:generate`，不要手改產生的檔案；做自己的項目不要改 `platform_demo/` 與 `tools/`。
+- `pick` 挑出的項目不是產生器管的：共用檔直接改，不要找 `tools/`。
+- 挑出的項目附的是示範截圖（`docs/screenshots/`），交件前換成你自己項目的畫面。
+
 ## 做的順序
 
 每一步做完，告訴使用者結果再做下一步。
 
-1. `npm run new -- <代號>`。
+1. `npm run new -- <代號>`（用到平台能力時改用 `npm run pick -- <代號> --with <能力>`）。
 2. `manifest.yaml`：`display_name`、`domain`／`subdomain`（值只能從〈平台能力與項目分類〉選）、`short_desc`（40 字內）、`pain`（50 字內）、`vendor`、`contact`。要連開發商自己的外部服務，網域列在 `network.allow`；LLM、搜尋、地點、抓網頁、OCR 走平台能力（見下方硬規則），不要列它們的上游網域。
 3. `ops.yaml`：每支 API 一行，`kind` 是 `read`／`write`／`paid`（會產生費用的，例如呼叫 LLM，填 `paid` 並附 `est_usd`）。
 4. `schemas/request.json`、`schemas/response.json`。
@@ -116,7 +125,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 不要做
 - 不要建立 `.env`、`*.pem` 或任何含金鑰的檔案，也不要把金鑰寫進程式碼或測試。
 - 不要修改 `aiop/`：那是平台同步的工具，改了會跟平台對不上。
-- 不要改 `daily_note/`、`drive_folders/`、`file_inbox/`：那是範例，要參考就讀。
+- 不要改 `platform_demo/`、`daily_note/`、`drive_folders/`、`file_inbox/`：那是範例，要參考就讀。
 
 ## 什麼時候停下來問
 

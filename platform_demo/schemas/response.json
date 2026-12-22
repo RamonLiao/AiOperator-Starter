@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GET／PUT /notice 回應",
+  "type": "object",
+  "required": [
+    "text",
+    "version",
+    "can_edit"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "text": {
+      "type": "string",
+      "description": "公告內容；還沒有公告時是空字串",
+      "examples": [
+        "本週五提早下班"
+      ]
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "目前版本；還沒有公告時是 null",
+      "examples": [
+        "\"3\""
+      ]
+    },
+    "can_edit": {
+      "type": "boolean",
+      "description": "目前這位使用者能不能改公告（只有公司管理員）",
+      "examples": [
+        true
+      ]
+    }
+  }
+}
