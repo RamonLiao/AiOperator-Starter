@@ -47,8 +47,10 @@ export async function request(path: string, init?: RequestInit, opts?: RequestOp
   }
   if (res.ok) return res
   if (res.status === 504) {
-    // 文案不看 body；只讀 error 代碼放進 reason，讓呼叫端分辨「外框代發逾時」（frame_fetch_failed）
+    // 文案不看 body（例外：外框說結果不明）；讀 error 代碼放進 reason，讓呼叫端分辨「外框代發逾時」（frame_fetch_failed）
     const d = await res.json().catch(() => null)
+    const u = d && typeof d === 'object' ? (d as { detail?: { reason?: unknown; message?: unknown } }).detail : undefined
+    if (u?.reason === 'result_unknown' && typeof u.message === 'string') throw new ApiError(u.message, 504, 'result_unknown')
     const code = d && typeof d === 'object' ? (d as { error?: unknown }).error : undefined
     throw new ApiError(isRead(init, opts) ? TIMEOUT_READ : TIMEOUT_WRITE, 504, typeof code === 'string' ? code : undefined)
   }

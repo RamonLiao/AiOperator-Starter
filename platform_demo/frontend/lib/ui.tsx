@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ApiError } from '../api'
 
 export function StepCard({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -61,6 +62,8 @@ export function useTask() {
     } catch (e) {
       if (!alive.current || id !== latest.current) return null
       setBusy(false)
+      // 使用者在平台的扣點確認框按了取消（或沒按到時限）：不是錯誤，安靜回到原畫面
+      if (e instanceof ApiError && e.reason === 'charge_declined') return null
       setError(messageOf(e))
       return null
     }
@@ -76,7 +79,7 @@ export function useTask() {
   return { run, busy, error, clear, cancel }
 }
 
-// 寄信、扣點、寫入外部這類動作：先顯示內容，確認後才執行。
+// 寄信、寫入外部這類動作：先顯示內容，確認後才執行。扣點的確認由平台外框負責（見 lib/paid）。
 // 焦點預設在「取消」；Esc 取消；送出中按鈕停用、連點只會送一次。
 export function ConfirmAction({
   label,

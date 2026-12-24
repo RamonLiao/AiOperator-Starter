@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ApiError } from '../api'
 import { PaidAction, paidPost } from './paid'
 
@@ -25,30 +25,45 @@ async function failure(free = false): Promise<ApiError> {
 
 beforeEach(() => vi.unstubAllGlobals())
 
-it('PaidAction：未按確認不呼叫 onConfirm，確認框寫出內容與兩筆金額', () => {
-  // 為什麼重要：扣點的動作一定要先讓使用者看到內容與金額
-  const onConfirm = vi.fn()
-  render(<PaidAction label="送出（會扣點）" busyLabel="送出中…" estUsd="0.01" capEstUsd="0.005" detail="將送出：範例內容" disabled={false} onConfirm={onConfirm} />)
-  fireEvent.click(screen.getByRole('button', { name: '送出（會扣點）' }))
-  expect(onConfirm).not.toHaveBeenCalled()
-  expect(screen.getByText('將送出：範例內容')).toBeTruthy()
-  expect(screen.getByText(/項目 US\$0\.01/)).toBeTruthy()
-  expect(screen.getByText(/預估約 US\$0\.005/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: '確認送出' }))
-  expect(onConfirm).toHaveBeenCalledTimes(1)
+it('PaidAction：按一下就執行，不自己跳確認框、不寫金額', async () => {
+  // 為什麼重要：扣點確認與點數由平台的外框顯示；項目再做一次會連問兩次
+  const onRun = vi.fn()
+  render(<PaidAction label="送出（會扣點）" busyLabel="送出中…" disabled={false} onRun={onRun} />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '送出（會扣點）' })) })
+  expect(onRun).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('button', { name: /確認|取消/ })).toBeNull()
+  expect(document.body.textContent).toBe('送出（會扣點）')
 })
 
-it('PaidAction：沒有 capEstUsd 時寫「本身不收費，只收項目費」，不寫平台能力預估', () => {
-  render(<PaidAction label="抓取" busyLabel="抓取中…" estUsd="0.01" disabled={false} onConfirm={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: '抓取' }))
-  expect(screen.getByText(/這個能力本身不收費，只收項目費 US\$0\.01/)).toBeTruthy()
-  expect(screen.queryByText(/預估約/)).toBeNull()
+it('PaidAction：執行中停用、連點只送一次；完成後恢復並把焦點還給按鈕', async () => {
+  // 為什麼重要：重按會重複扣點；鍵盤使用者在平台的框關掉後不該從頭 Tab
+  let done!: () => void
+  const onRun = vi.fn(() => new Promise<void>((r) => (done = r)))
+  render(<PaidAction label="送出（會扣點）" busyLabel="送出中…" disabled={false} onRun={onRun} />)
+  const btn = screen.getByRole('button') as HTMLButtonElement
+  btn.focus()
+  fireEvent.click(btn)
+  fireEvent.click(btn)
+  expect(btn.disabled).toBe(true)
+  expect(btn.textContent).toBe('送出中…')
+  expect(onRun).toHaveBeenCalledTimes(1)
+  // 瀏覽器會讓停用的按鈕失焦；jsdom 不會，借別的元素把焦點移回 body
+  const other = document.body.appendChild(document.createElement('input'))
+  other.focus()
+  other.remove()
+  expect(document.activeElement).toBe(document.body)
+  await act(async () => done())
+  expect(btn.disabled).toBe(false)
+  expect(btn.textContent).toBe('送出（會扣點）')
+  expect(document.activeElement).toBe(btn)
 })
 
-it('PaidAction：文案不出現換算比例', () => {
-  render(<PaidAction label="x" busyLabel="y" estUsd="0.01" capEstUsd="0.005" disabled={false} onConfirm={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: 'x' }))
-  expect(document.body.textContent).not.toMatch(/倍|\u532f\u7387|×|NT\$/)
+it('paidPost：使用者在平台框取消（charge_declined）原樣丟出，不加扣點說明（免費能力也一樣）', async () => {
+  for (const free of [false, true]) {
+    stubFetch(428, { detail: { reason: 'charge_declined', message: '已取消，沒有扣點' } })
+    const e = await failure(free)
+    expect([e.status, e.reason, e.message]).toEqual([428, 'charge_declined', '已取消，沒有扣點'])
+  }
 })
 
 it('paidPost：成功時 POST JSON 到 /v1/vendor/platform_demo 下', async () => {
@@ -83,6 +98,13 @@ it('paidPost：閘道的 503（detail 是物件）不承諾扣或不扣，也不
   expect(m).not.toContain('GATE-TEXT')
   expect(m).not.toMatch(/不會扣點|已扣|未扣/)
   expect(m).toMatch(/[一-鿿]/)
+})
+
+it.each([[502, false], [503, false], [504, false], [504, true], [403, true]])('paidPost：平台說結果不明（%s，免費能力 %s）→ 原樣顯示，不說「不會扣點」', async (status, free) => {
+  // 為什麼重要：可能已扣點；說「不會扣點，請稍後再試」會讓使用者重按而重複扣點
+  const message = '沒有收到完整回應，不確定有沒有執行或扣點。請先查看點數餘額與結果，再決定要不要重試。'
+  stubFetch(status, { detail: { reason: 'result_unknown', message } })
+  expect(await failure(free)).toMatchObject({ message, reason: 'result_unknown', status })
 })
 
 it('paidPost：後端自己的 503（字串 detail）照轉', async () => {

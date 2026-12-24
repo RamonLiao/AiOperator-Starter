@@ -93,6 +93,29 @@ function connKinds(e, field, allowed) {
   return [...new Set(items)];
 }
 
+// 固定扣點數：0 到 1000、最多 3 位小數；布林、字串不收
+export const MAX_POINTS = 1000;
+function optPoints(e, kind, field) {
+  const v = e.points;
+  if (v === undefined || v === null) return null; // null＝沒寫（同平台）
+  if (typeof v === 'number' && kind !== 'paid') throw new Bad(field, '只有 paid 端點可以帶');
+  if (typeof v !== 'number' || !(v >= 0 && v <= MAX_POINTS) || Number(v.toFixed(3)) !== v) {
+    throw new Bad(field, '必須是 0 到 ' + MAX_POINTS + ' 的數字，最多 3 位小數(不加引號)');
+  }
+  return v;
+}
+
+// endpoints[].capabilities：缺／null → []；否則須為平台開放清單內的非空清單，且只有 POST＋write 可帶（規則與訊息同平台）
+function endpointCaps(v, kind, method, field, m) {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length === 0 || !v.every((c) => typeof c === 'string' && m.write_capabilities.includes(c))) {
+    throw new Bad(field, '必須是清單,值只能是 ' + [...m.write_capabilities].sort().join('、'));
+  }
+  if (kind !== 'write') throw new Bad(field, '只有 write 端點可以帶(read 不得扣點;paid 不必寫就能使用平台能力)');
+  if (method !== 'POST') throw new Bad(field, '只有 POST 端點可以帶');
+  return [...new Set(v)];
+}
+
 function parseEndpoint(raw, i, rx, m) {
   const f = 'package.ops.endpoints[' + i + ']';
   const e = reqObj(raw, f);
@@ -104,9 +127,17 @@ function parseEndpoint(raw, i, rx, m) {
   if (!rx.path.test(p) || p.includes('//') || p.split('/').includes('..')) throw new Bad(f + '.path', '格式不符');
   const kind = reqStr(e, 'kind', f + '.kind');
   if (!m.kinds.includes(kind)) throw new Bad(f + '.kind', '必須是 read、write 或 paid');
-  if (kind === 'paid' && est === null) throw new Bad(f + '.est_usd', '在 paid 端點必填');
+  const points = optPoints(e, kind, f + '.points');
+  if (points !== null && est !== null) throw new Bad(f + '.points', '與 est_usd 只能填一個(points 是固定扣點數；est_usd 是美元金額)');
+  if (kind === 'paid' && points === null && est === null) throw new Bad(f + '.est_usd', '在 paid 端點必填(或改填固定點數 points，兩個擇一)');
   if (cap !== null && kind !== 'paid') throw new Bad(f + '.cap_est_usd', '只有 paid 端點可以帶');
-  return { method, path: p, kind, conn: connKinds(e, f + '.conn', rx.conn), est_usd: est, cap_est_usd: cap === null ? 0 : cap };
+  if (points === 0 && cap !== null) throw new Bad(f + '.cap_est_usd', '不能和 points: 0 一起填(points: 0 是免費端點，不能用收費能力)');
+  const caps = endpointCaps(e.capabilities, kind, method, f + '.capabilities', m);
+  return {
+    method, path: p, kind, conn: connKinds(e, f + '.conn', rx.conn), est_usd: est, cap_est_usd: cap === null ? 0 : cap,
+    ...(points === null ? {} : { points }),
+    ...(caps.length ? { capabilities: caps } : {}),
+  };
 }
 
 // network.allow：規則照 Hub 的 manifest 檢查（去頭尾空白＋小寫後驗；去重保序）；規則值在 capabilities.json
@@ -571,8 +602,8 @@ export function checkManifestFields(f, caps) {
 }
 
 // ---------- ops.yaml：平台上架解析（先於部署）比部署層更嚴的幾處 ----------
-// 規則：est_usd 寫了 null／空值要拒絕（要嘛不寫、要嘛寫數字）；conn 寫空清單要拒絕；google_scopes 不得含空字串，寫 null 視同沒寫。
-// 其餘（endpoints 空清單可以、cap_est_usd 寫 null 視同沒寫）兩層一致，交給 validateManifest。
+// 規則：conn 寫空清單要拒絕；google_scopes 不得含空字串，寫 null 視同沒寫。
+// 其餘（endpoints 空清單可以；points、est_usd、cap_est_usd 寫 null 視同沒寫）兩層一致，交給 validateManifest。
 // 回傳 { ok: true, ops }（google_scopes 已正規化）或 { ok: false, field, message }。
 export function checkOpsLikeUpload(ops) {
   const bad = (field, message) => ({ ok: false, field, message });
@@ -582,7 +613,6 @@ export function checkOpsLikeUpload(ops) {
       const e = ops.endpoints[i];
       if (!isObj(e)) continue;
       const f = 'package.ops.endpoints[' + i + ']';
-      if (has(e, 'est_usd') && e.est_usd === null) return bad(f + '.est_usd', 'endpoints 第 ' + (i + 1) + ' 筆:est_usd 須為不小於 0 的數字(不要寫空值或 null,沒有費用就整行刪掉)');
       if (Array.isArray(e.conn) && e.conn.length === 0) return bad(f + '.conn', 'endpoints 第 ' + (i + 1) + ' 筆:conn 不能是空清單(不需要連線就整行刪掉)');
     }
   }

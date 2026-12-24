@@ -30,7 +30,7 @@ function coerceInt(v) {
   return undefined;
 }
 
-function coerceBool(v) {
+export function coerceBool(v) {
   if (typeof v === 'boolean') return v;
   if (typeof v === 'number') return v === 1 ? true : v === 0 ? false : undefined;
   if (typeof v === 'string') {

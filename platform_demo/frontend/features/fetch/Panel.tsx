@@ -3,10 +3,6 @@ import { Busy, ErrorText, useTask } from '../../lib/ui'
 import { PaidAction } from '../../lib/paid'
 import { fetchPage, type Page } from './api'
 
-// 項目費常數：來源是 ../../../ops.yaml 的 POST /fetch。fetch 能力本身不收費，ops.yaml 不填 cap_est_usd，所以沒有平台能力金額。
-// Panel.test.tsx 的漂移守衛會在兩邊不一致時失敗。
-export const EST_USD = '0.01'
-
 const LIMIT = 2048
 
 export default function Panel({ locked }: { locked: boolean }) {
@@ -26,11 +22,13 @@ export default function Panel({ locked }: { locked: boolean }) {
     task.clear()
   }
 
-  async function onConfirm() {
-    setPage(null)
+  async function send() {
     const r = await task.run(() => fetchPage(u))
     if (r) setPage(r.value)
   }
+
+  // 送出時不清上一次的結果（在平台框按取消要回到原畫面），處理中與失敗時先不顯示
+  const shown = task.busy || task.error ? null : page
 
   return (
     <div className="space-y-3">
@@ -50,19 +48,17 @@ export default function Panel({ locked }: { locked: boolean }) {
       <PaidAction
         label="抓取網頁（會收項目費）"
         busyLabel="抓取中…"
-        estUsd={EST_USD}
-        detail={<>將抓取：{u}</>}
         disabled={locked || invalid || task.busy}
-        onConfirm={onConfirm}
+        onRun={send}
       />
       {task.busy && <Busy label="抓取中…" />}
       {task.error && <ErrorText>{task.error}</ErrorText>}
-      {page && (
+      {shown && (
         <div className="space-y-2">
-          <p className="break-all text-sm">最終網址：{page.final_url}</p>
-          <p className="text-sm">對方回的狀態碼：{page.status}{page.content_type ? `（${page.content_type}）` : ''}</p>
+          <p className="break-all text-sm">最終網址：{shown.final_url}</p>
+          <p className="text-sm">對方回的狀態碼：{shown.status}{shown.content_type ? `（${shown.content_type}）` : ''}</p>
           {/* 網頁文字是第三方內容，一律當純文字顯示 */}
-          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border p-2 text-sm">{page.text}</pre>
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border p-2 text-sm">{shown.text}</pre>
         </div>
       )}
     </div>

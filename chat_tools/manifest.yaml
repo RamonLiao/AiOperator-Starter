@@ -1,0 +1,10 @@
+name: chat_tools
+version: 1.0.0
+display_name: 記事對話小幫手
+domain: 辦公與行政
+subdomain: 文書與溝通生成
+short_desc: 用聊天查記事、記事情，寫入前先讓你確認
+pain: 隨手想記的事要找表單填，之後又想不起來記在哪
+vendor: example-studio
+contact: dev@example.com
+shell: "1"

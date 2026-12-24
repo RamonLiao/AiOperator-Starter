@@ -249,7 +249,7 @@ async function main(argv) {
   console.log('\nAI 營運官本機預覽(' + mode + ' 模式)已啟動:http://localhost:' + port + '/');
   const MODE = { real: '真金鑰', mock: '假資料', off: '未設金鑰(回 503)', live: '真抓(守衛同平台)' };
   const modes = capModes(capEnv);
-  console.log('平台能力(/cap/*):' + Object.entries(modes).map(([k, v]) => k + '＝' + MODE[v]).join('、'));
+  console.log('平台能力(/v1/capabilities/*;舊路徑 /cap/* 照常可用):' + Object.entries(modes).map(([k, v]) => k + '＝' + MODE[v]).join('、'));
   if (modes.llm === 'off') console.log('  要用 llm:把 OPENAI_API_KEY 填進 cap.local.env(ocr 也會改用真辨識)');
   if (mode !== 'docker') console.log('本機後端可連任何網址；上平台只能連 manifest network.allow 列的網域(要驗證限制請用 docker 模式)');
   console.log('按 Ctrl+C 結束。');

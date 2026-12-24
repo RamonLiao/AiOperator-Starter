@@ -3,10 +3,6 @@ import { Busy, ErrorText, useTask } from '../../lib/ui'
 import { PaidAction } from '../../lib/paid'
 import { askLlm } from './api'
 
-// 預估金額常數：來源是 ../../../ops.yaml 的 POST /llm（輸出上限固定 1000 token）；Panel.test.tsx 的漂移守衛會在兩邊不一致時失敗。
-export const EST_USD = '0.01'
-export const CAP_EST_USD = '0.002'
-
 const LIMIT = 4000
 
 export default function Panel({ locked }: { locked: boolean }) {
@@ -24,15 +20,17 @@ export default function Panel({ locked }: { locked: boolean }) {
     task.clear()
   }
 
-  async function onConfirm() {
-    setAnswer(null)
+  async function send() {
     const r = await task.run(() => askLlm(t))
     if (r) setAnswer(r.value)
   }
 
+  // 送出時不清上一次的結果（在平台框按取消要回到原畫面），處理中與失敗時先不顯示
+  const shown = task.busy || task.error ? null : answer
+
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">把一段文字交給平台的 LLM，取回回答（最多約 1000 token）。會扣點，確認後才會送出。</p>
+      <p className="text-sm text-muted-foreground">把一段文字交給平台的 LLM，取回回答（最多約 1000 token），內容會送到 OpenAI。會扣點。</p>
       <label htmlFor={id} className="block text-sm">要問的內容</label>
       <textarea id={id} className="w-full rounded-md border bg-background p-2 text-base" rows={4} value={text} disabled={task.busy} onChange={(e) => onText(e.target.value)} />
       <p className={'text-sm ' + (text.length > LIMIT ? 'text-destructive' : 'text-muted-foreground')}>
@@ -41,15 +39,12 @@ export default function Panel({ locked }: { locked: boolean }) {
       <PaidAction
         label="送出給模型（會扣點）"
         busyLabel="回答中…"
-        estUsd={EST_USD}
-        capEstUsd={CAP_EST_USD}
-        detail={<span className="whitespace-pre-wrap">將送出（內容會送到 OpenAI）：{t}</span>}
         disabled={locked || invalid || task.busy}
-        onConfirm={onConfirm}
+        onRun={send}
       />
       {task.busy && <Busy label="回答中…" />}
       {task.error && <ErrorText>{task.error}</ErrorText>}
-      {answer !== null && <pre className="whitespace-pre-wrap break-words text-sm">{answer}</pre>}
+      {shown !== null && <pre className="whitespace-pre-wrap break-words text-sm">{shown}</pre>}
     </div>
   )
 }

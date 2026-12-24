@@ -71,6 +71,9 @@ test.describe('A 快速開始（preview）', () => {
     const save = f.getByRole('button', { name: '儲存', exact: true })
     const sum = f.getByRole('button', { name: /整理摘要/ })
     await box.fill('鎖定測試的文字')
+    // 當天要有儲存的記事，「整理摘要」平常才可按（測案 H14）
+    await save.click()
+    await expect(f.getByText('已儲存')).toBeVisible()
     await expect(save).toBeEnabled()
     await expect(sum).toBeEnabled()
     await page.getByRole('button', { name: '鎖定狀態：關' }).click()

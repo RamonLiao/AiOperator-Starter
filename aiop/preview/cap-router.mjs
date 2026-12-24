@@ -1,4 +1,4 @@
-// 本機 cap 路由：模擬平台 ${AIP_CALLBACK_URL}/cap/<kind>。
+// 本機 cap 路由：模擬平台 ${AIP_CALLBACK_URL}/v1/capabilities/<kind>（舊路徑 /cap/<kind> 同一支）。
 // 處理順序由 capabilities.json 的 order 決定（每個步驟一個函式；order 與步驟表不一致 → 建構時丟錯）。
 // 錯誤一律回 {"error": code}；provider 丟 CapError(status, code[, costUsd]) 表示要回特定錯誤（costUsd＝這次已發生、尚未 charge 的成本）。
 //
@@ -14,7 +14,8 @@
 //   - CapError 第 4 參數 problem：丟錯的同時標計量問題（例：ocr 上游 200 沒 usage → CapError(502,'upstream',0,'usage_missing')）。
 import { kindSpec } from '../capabilities.mjs';
 import { validateBody } from './cap-validate.mjs';
-import { estimateCancelUsd } from './ledger.mjs';
+import { validateLlmBody } from './llm-validate.mjs';
+import { estimateCancelUsd, estimateLlmUsd } from './ledger.mjs';
 
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -57,10 +58,13 @@ function readBody(req, limit) {
 export function createRegistry() {
   const m = new Map();
   return {
-    open(requestId, { deadline, avail_usd = null, test_mid = false }) {
+    // allowed 給定＝對話類 write 請求：只准這幾種能力，且每次呼叫前逐次加押（沒有預扣）
+    open(requestId, { deadline, avail_usd = null, test_mid = false, allowed = null, free = false }) {
       const entry = {
         calls: {}, inflight: 0, spentUsd: 0, closed: false, deadline, pending: new Set(),
-        avail_usd, test_mid,
+        avail_usd, test_mid, requestId,
+        free, // 免費端點（points: 0）的請求：只准能力表標為可用的能力
+        allowed: allowed === null ? null : new Set(allowed), holds: allowed !== null, reservedUsd: 0,
         problems: new Set(), // 計量問題（例：usage_missing）：非空 → 整個付費請求結算 503、不扣點
         capEstimated: false, // 能力成本含「上限估價」成分（逾時／取消）
         drainTimedOut: false,
@@ -99,12 +103,15 @@ export function createRegistry() {
 }
 
 // 沒接帳本時（單元測試／T4 之前）：餘額無限、當日 0、不記
-export const NULL_LEDGER = Object.freeze({ available: () => Infinity, dailyUsd: () => 0, addDaily: () => {} });
+export const NULL_LEDGER = Object.freeze({
+  available: () => Infinity, dailyUsd: () => 0, addDaily: () => {},
+  tryCapHold: () => true, shrinkCapHold: () => {}, releaseCapHold: () => {},
+});
 
 // 本機沒有行程級 OCR 名額（只有一個預覽使用者、一次一個請求），所以永遠拿得到名額；保留 hook 讓順序與平台一致。
 const ALWAYS_SLOT = () => () => {};
 
-const STEP_NAMES = ['auth', 'slot', 'body', 'schema', 'closed', 'call_limit', 'inflight', 'fuse', 'deadline', 'provider'];
+const STEP_NAMES = ['auth', 'slot', 'body', 'schema', 'closed', 'declared', 'call_limit', 'inflight', 'fuse', 'deadline', 'provider'];
 
 export function createCapRouter({ caps, tokens, registry, providers = {}, ledger = NULL_LEDGER, now = Date.now, slots = {} }) {
   const order = caps.order;
@@ -136,21 +143,27 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
       let obj;
       try { obj = JSON.parse(UTF8.decode(c.raw)); } catch { return [422, 'invalid_body']; }
       c.raw = null;
-      const v = validateBody(c.spec, obj);
+      const v = c.kind === 'llm' ? validateLlmBody(caps, c.spec, obj) : validateBody(c.spec, obj);
       if (!v.ok) return [v.status, v.error];
       c.value = v.value;
     },
     closed(c) {
-      // read／write token 或請求已結束（含登記表沒有）→ 410
-      const entry = c.claims.kind === 'paid' ? registry.get(c.claims.requestId) : null;
+      // read token、沒宣告能力的 write（不在登記表）、或請求已結束 → 410
+      const found = c.claims.kind === 'read' ? null : registry.get(c.claims.requestId);
+      const entry = c.claims.kind === 'write' && !found?.holds ? null : found;
       if (!entry || entry.closed) return [410, 'request_closed'];
       c.entry = entry;
+    },
+    declared(c) {
+      if (c.entry.free && c.spec.free_endpoint_allowed !== true) return [403, 'paid_capability_in_free_endpoint'];
+      if (c.entry.allowed && !c.entry.allowed.has(c.kind)) return [403, 'capability_not_declared'];
     },
     call_limit(c) {
       if ((c.entry.calls[c.kind] ?? 0) >= c.spec.call_limit) return [429, 'call_limit']; // 每 kind 各算
     },
     inflight(c) {
-      if (c.entry.inflight >= caps.limits.max_inflight) return [429, 'busy'];
+      // 免費請求沒有計費鎖與預扣，能力呼叫一次只能一個（同平台）
+      if (c.entry.inflight >= (c.entry.free ? 1 : caps.limits.max_inflight)) return [429, 'busy'];
       // 通過後在同一段同步程式裡預留：進行中＋嘗試次數（嘗試就算一次；之後被保險絲／時限擋下會退回）
       c.entry.inflight += 1;
       c.holdsInflight = true;
@@ -160,11 +173,24 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
     async fuse(c) {
       const e = c.entry;
       try {
-        if (e.avail_usd === null || e.avail_usd === undefined) e.avail_usd = await ledger.available();
-        if (e.spentUsd >= e.avail_usd) return [402, 'insufficient_points'];
-        if (e.spentUsd >= caps.limits.hard_usd_per_request) return [402, 'request_limit'];
+        // 免費請求只能用免費能力，不看餘額、不套單次請求上限（同平台）
+        if (!e.holds && !e.free) { // holds 的餘額在下面逐次加押，不用快取
+          if (e.avail_usd === null || e.avail_usd === undefined) e.avail_usd = await ledger.available();
+          if (e.spentUsd >= e.avail_usd) return [402, 'insufficient_points'];
+        }
+        // holds 的單次請求上限在讀完當日累計後、和加押一起比較（同平台順序）
+        if (!e.holds && !e.free && e.spentUsd >= caps.limits.hard_usd_per_request) return [402, 'request_limit'];
         const lim = e.test_mid ? caps.limits.daily_usd_test : caps.limits.daily_usd;
         if ((await ledger.dailyUsd()) >= lim) return [402, 'daily_limit'];
+        if (e.holds) {
+          if (e.closed) return [410, 'request_closed']; // 讀帳本期間請求已結束：押了沒人放
+          const est = estimateLlmUsd(caps, c.value); // 能開給 write 的能力只有 llm
+          // 以下到加押完沒有 await：上限與餘額的比較都含進行中的呼叫，並行呼叫不能一起衝過
+          if (e.spentUsd + e.reservedUsd >= caps.limits.hard_usd_per_write_request) return [402, 'request_limit'];
+          if (!ledger.tryCapHold(e.requestId, e.spentUsd + e.reservedUsd + est)) return [402, 'insufficient_points'];
+          e.reservedUsd += est;
+          c.heldUsd = est;
+        }
       } catch {
         return [503, 'unavailable']; // 帳本讀不到 → fail closed（同平台）；步驟迴圈會退回已預留的次數
       }
@@ -218,7 +244,9 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
         if (r === 'cancelled') return [504, 'timeout'];
         state = 'done';
         charge(r.costUsd);
-        if (r.problem) e.problems.add(r.problem);
+        // 上游 200 但沒給用量：paid 整筆 503 不出貨；write 會照送回應 → 以單次上限計
+        if (r.problem === 'usage_missing' && e.holds) charge(estimateLlmUsd(caps, c.value), true);
+        else if (r.problem) e.problems.add(r.problem);
         c.result = r.result;
       } catch (er) {
         if (state === 'cancelled') return [504, 'timeout'];
@@ -254,6 +282,10 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
       if (c.reserved && !c.attempted) { c.entry.calls[c.kind] -= 1; c.reserved = false; }
       if (!res.headersSent) sendJson(res, 500, { error: 'internal' });
     } finally {
+      if (c.heldUsd !== undefined) { // 這次的估價換成已花的實際成本
+        c.entry.reservedUsd = Math.max(0, c.entry.reservedUsd - c.heldUsd);
+        ledger.shrinkCapHold(c.entry.requestId, c.entry.spentUsd + c.entry.reservedUsd);
+      }
       if (c.holdsInflight) c.entry.inflight -= 1;
       if (c.release) c.release();
     }

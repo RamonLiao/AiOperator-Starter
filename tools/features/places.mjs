@@ -3,7 +3,7 @@ export default {
   id: 'places',
   tab: '平台能力',
   label: '地點搜尋',
-  summary: '示範呼叫平台的地點搜尋能力（資料送 Google），依關鍵字與地區找店家；會扣點，先確認再送出。',
+  summary: '示範呼叫平台的地點搜尋能力（資料送 Google），依關鍵字與地區找店家；會扣點，扣點確認與點數由平台顯示。',
   needs: ['cap'],
   endpoints: [{ method: 'POST', path: '/places', kind: 'paid', est_usd: 0.01, cap_est_usd: 0.032 }],
   google_scopes: [],
@@ -49,12 +49,12 @@ export default {
   },
   skill: [
     '- `POST /places`（`paid`，`est_usd` 0.01、`cap_est_usd` 0.032）：收 `{keyword, location}`（`keyword` 1 到 100 字、`location` 2 到 200 字），後端呼叫平台 `/cap/places`（`count` 固定 5），回 `{places: [{name, address, rating, review_count, google_maps_url}]}`；座標與 place_id 不回前端。',
-    '- 前端先顯示搜尋內容與預估金額，確認後才送；結果當純文字顯示，網址只有 `http`／`https` 才做成連結（`rel="noreferrer"`）。',
+    '- 前端按一下就送出，扣點確認與點數由平台負責；結果當純文字顯示，網址只有 `http`／`https` 才做成連結（`rel="noreferrer"`）。',
     '- 錯誤說明規則同網頁搜尋：只有確定沒呼叫上游才說「不會扣點」，逾時與讀取中斷說「可能已扣少量點數」。',
   ].join('\n'),
   guide: [
     '1. 輸入要找的地點（例如「咖啡店」）與地區（例如「台北市大安區」），按「搜尋地點（會扣點）」。',
-    '2. 畫面會顯示搜尋內容與預估金額，確定後按「確認送出」。',
+    '2. 平台會跳出確認框顯示這次的點數，按「確認扣點」才搜尋；按「取消」不會扣點。地點與地區會送到 Google 地圖。',
     '3. 結果會列出名稱、地址與評分；「在地圖開啟」會開新分頁。',
   ].join('\n'),
 };

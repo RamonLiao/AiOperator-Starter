@@ -2,6 +2,7 @@
   "version": 1,
   "callback": {
     "cap_path": "/cap/{kind}",
+    "capabilities_path": "/v1/capabilities/{kind}",
     "kv_path": "/kv/{key}",
     "token_header": "X-Aip-Callback-Token",
     "token_ttl_sec": 300
@@ -9,6 +10,8 @@
   "limits": {
     "max_inflight": 4,
     "hard_usd_per_request": 5.0,
+    "hard_usd_per_write_request": 0.5,
+    "write_max_per_user": 2,
     "daily_usd": 50.0,
     "daily_usd_test": 5.0,
     "timeout_sec": 60,
@@ -18,18 +21,19 @@
     "daily_tz": "Asia/Taipei",
     "vendor_body_max": 262144
   },
-  "order": ["auth", "slot", "body", "schema", "closed", "call_limit", "inflight", "fuse", "deadline", "provider"],
+  "order": ["auth", "slot", "body", "schema", "closed", "declared", "call_limit", "inflight", "fuse", "deadline", "provider"],
   "kinds": {
     "search": {
       "max_body": 65536,
       "call_limit": 20,
+      "free_endpoint_allowed": false,
       "fields": {
         "q": { "type": "string", "required": true, "min_length": 1, "max_length": 200 },
         "count": { "type": "integer", "required": false, "default": 5, "min": 1, "max": 10 },
         "lang": { "type": "string", "required": false, "max_length": 16 }
       },
       "errors": [
-        [401, "invalid_token"], [403, "forbidden_source"], [413, "body_too_large"], [422, "invalid_body"],
+        [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [413, "body_too_large"], [422, "invalid_body"],
         [410, "request_closed"], [429, "call_limit"], [429, "busy"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
         [504, "timeout"], [502, "upstream"], [503, "unavailable"]
@@ -38,6 +42,7 @@
     "places": {
       "max_body": 8192,
       "call_limit": 10,
+      "free_endpoint_allowed": false,
       "fields": {
         "keyword": { "type": "any", "required": false },
         "location": { "type": "any", "required": false },
@@ -48,7 +53,7 @@
         "open_now": { "type": "any", "required": false }
       },
       "errors": [
-        [401, "invalid_token"], [403, "forbidden_source"], [413, "body_too_large"], [422, "invalid_body"],
+        [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [413, "body_too_large"], [422, "invalid_body"],
         [410, "request_closed"], [429, "call_limit"], [429, "busy"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
         [400, "bad_request"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
@@ -57,29 +62,34 @@
     "fetch": {
       "max_body": 8192,
       "call_limit": 20,
+      "free_endpoint_allowed": false,
       "fields": {
         "url": { "type": "string", "required": true, "min_length": 1, "max_length": 2048 }
       },
       "errors": [
-        [401, "invalid_token"], [403, "forbidden_source"], [413, "body_too_large"], [422, "invalid_body"],
+        [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [413, "body_too_large"], [422, "invalid_body"],
         [410, "request_closed"], [429, "call_limit"], [429, "busy"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
         [400, "blocked_target"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
       ]
     },
     "llm": {
-      "max_body": 785536,
+      "max_body": 1505536,
       "call_limit": 30,
+      "free_endpoint_allowed": false,
       "fields": {
         "model": { "type": "string", "required": false },
-        "input": { "type": "string", "required": true },
+        "input": { "type": "string|array", "required": true, "min_length": 1, "max_length": 200 },
         "instructions": { "type": "string", "required": false },
         "max_output_tokens": { "type": "integer", "required": false, "min": 16 },
         "effort": { "type": "string", "required": false, "default": "low", "enum": ["low", "medium"] },
-        "json_schema": { "type": "object", "required": false }
+        "json_schema": { "type": "object", "required": false },
+        "tools": { "type": "array", "required": false, "min_length": 1, "max_length": 32 },
+        "tool_choice": { "type": "string|object", "required": false },
+        "parallel_tool_calls": { "type": "boolean", "required": false }
       },
       "errors": [
-        [401, "invalid_token"], [403, "forbidden_source"], [413, "body_too_large"], [422, "invalid_body"],
+        [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [413, "body_too_large"], [422, "invalid_body"],
         [410, "request_closed"], [429, "call_limit"], [429, "busy"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
         [400, "model_not_allowed"], [400, "input_too_long"], [400, "bad_request"],
@@ -89,6 +99,7 @@
     "ocr": {
       "max_body": 28027824,
       "call_limit": 10,
+      "free_endpoint_allowed": false,
       "fields": {
         "images": {
           "type": "array", "required": true, "min_length": 1, "max_length": 4,
@@ -100,7 +111,7 @@
         "deidentify": { "type": "boolean", "required": false, "default": false }
       },
       "errors": [
-        [401, "invalid_token"], [403, "forbidden_source"], [429, "busy"], [408, "body_timeout"],
+        [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [429, "busy"], [408, "body_timeout"],
         [413, "body_too_large"], [422, "invalid_body"], [410, "request_closed"], [429, "call_limit"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
         [400, "bad_image"], [400, "image_too_large"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
@@ -112,7 +123,11 @@
     "default_model": "gpt-5.6-luna",
     "max_output_tokens": 4000,
     "min_output_tokens": 16,
-    "max_input_chars": 60000
+    "max_input_chars": 60000,
+    "tools_max_input_chars": 120000,
+    "max_tools": 32,
+    "max_items": 200,
+    "tool_name_re": "[a-zA-Z0-9_-]{1,64}"
   },
   "ocr": {
     "max_images": 4,
@@ -148,6 +163,7 @@
     "path_re": "/[A-Za-z0-9_\\-./{}:]*",
     "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],
     "kinds": ["read", "write", "paid"],
+    "write_capabilities": ["llm"],
     "conn_kinds": ["gsheets", "gdrive", "gmail", "gcal", "line"],
     "google_conn_kinds": ["gsheets", "gdrive", "gmail", "gcal"],
     "google_hosts": ["www.googleapis.com", "sheets.googleapis.com", "gmail.googleapis.com", "forms.googleapis.com"],

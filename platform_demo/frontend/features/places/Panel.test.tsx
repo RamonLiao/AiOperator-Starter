@@ -4,12 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 vi.mock('./api', () => ({ searchPlaces: vi.fn() }))
 
-import opsYaml from '../../../ops.yaml?raw'
+import { ApiError } from '../../api'
 import * as api from './api'
-import Panel, { CAP_EST_USD, EST_USD } from './Panel'
+import Panel from './Panel'
 
-const line = opsYaml.split('\n').find((l) => l.includes('path: /places,'))!
-const opsNum = (k: string) => line.match(new RegExp('[ ,{]' + k + ': ([0-9.]+)'))?.[1]
 
 beforeEach(() => {
   vi.mocked(api.searchPlaces).mockReset()
@@ -21,29 +19,18 @@ const fill = () => {
   type(/要找的地點/, '咖啡店')
   type(/地區/, '台北市')
 }
-const open = () => fireEvent.click(screen.getByRole('button', { name: '搜尋地點（會扣點）' }))
-const confirm = () => fireEvent.click(screen.getByRole('button', { name: '確認送出' }))
+const send = () => fireEvent.click(screen.getByRole('button', { name: '搜尋地點（會扣點）' }))
 
-it('漂移守衛：金額常數與確認框都等於 ops.yaml 的 POST /places', () => {
-  expect(EST_USD).toBe(opsNum('est_usd'))
-  expect(CAP_EST_USD).toBe(opsNum('cap_est_usd'))
-  render(<Panel locked={false} />)
-  fill()
-  open()
-  const text = document.body.textContent ?? ''
-  expect(text).toContain('項目 US$' + opsNum('est_usd'))
-  expect(text).toContain('預估約 US$' + opsNum('cap_est_usd'))
-})
-
-it('未按確認不呼叫；確認後帶兩個欄位送出', async () => {
+it('按一下就送出兩個欄位（扣點確認由平台負責）；頁面不寫金額，仍說明送到 Google 地圖', async () => {
   vi.mocked(api.searchPlaces).mockResolvedValue([])
   render(<Panel locked={false} />)
+  expect(document.body.textContent).toContain('Google 地圖')
   fill()
-  open()
-  expect(screen.getByText(/將搜尋/).textContent).toContain('咖啡店')
-  expect(api.searchPlaces).not.toHaveBeenCalled()
-  confirm()
-  await waitFor(() => expect(api.searchPlaces).toHaveBeenCalledWith('咖啡店', '台北市'))
+  send()
+  expect(api.searchPlaces).toHaveBeenCalledWith('咖啡店', '台北市')
+  expect(screen.queryByRole('button', { name: '確認送出' })).toBeNull()
+  expect(document.body.textContent).not.toContain('US$')
+  await screen.findByText(/沒有找到地點/)
 })
 
 it('地區少於 2 字、關鍵字空白、過長都停用按鈕', () => {
@@ -67,8 +54,7 @@ it('送出中再按不重送', async () => {
   vi.mocked(api.searchPlaces).mockReturnValue(new Promise((r) => (done = r)))
   render(<Panel locked={false} />)
   fill()
-  open()
-  const ok = screen.getByRole('button', { name: '確認送出' })
+  const ok = screen.getByRole('button', { name: '搜尋地點（會扣點）' })
   fireEvent.click(ok)
   fireEvent.click(ok)
   fireEvent.click(await screen.findByRole('button', { name: '搜尋中…' }))
@@ -83,8 +69,7 @@ it.each([
   vi.mocked(api.searchPlaces).mockRejectedValue(new Error(msg))
   render(<Panel locked={false} />)
   fill()
-  open()
-  confirm()
+  send()
   expect((await screen.findByRole('alert')).textContent).toContain(msg)
 })
 
@@ -95,8 +80,7 @@ it('地圖連結只有 http／https 才是連結，帶 rel="noreferrer"；內容
   ])
   render(<Panel locked={false} />)
   fill()
-  open()
-  confirm()
+  send()
   await screen.findByText('A 咖啡')
   const links = Array.from(document.querySelectorAll('a'))
   expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://maps.example/a'])
@@ -126,8 +110,7 @@ it('失敗後改輸入：舊錯誤馬上消失', async () => {
   vi.mocked(api.searchPlaces).mockRejectedValue(new Error('地點搜尋暫時無法使用。請稍後再試。'))
   render(<Panel locked={false} />)
   fill()
-  open()
-  confirm()
+  send()
   await screen.findByRole('alert')
   type(/要找的地點/, '茶館')
   expect(screen.queryByRole('alert')).toBeNull()
@@ -138,11 +121,27 @@ it('成功後改輸入：舊結果不留在新輸入旁；處理中輸入框停�
   vi.mocked(api.searchPlaces).mockReturnValue(new Promise((r) => (done = r)) as never)
   render(<Panel locked={false} />)
   fill()
-  open()
-  confirm()
+  send()
   expect(loc().disabled).toBe(true)
   done([{ name: '舊店家名稱', address: '', rating: null, review_count: null, google_maps_url: '' }])
   await screen.findByText('舊店家名稱')
   type(/地區/, '新竹市')
   expect(screen.queryByText('舊店家名稱')).toBeNull()
+})
+
+// ---- 使用者在平台的確認框按了取消（或逾時）----
+
+it('charge_declined：按鈕恢復、不顯示錯誤、上一次的結果照舊', async () => {
+  // 為什麼重要：取消不是錯誤；跳紅字或清掉結果，使用者會以為壞了或已經扣點
+  vi.mocked(api.searchPlaces).mockResolvedValueOnce([{ name: '舊地點', address: '', rating: null, review_count: null, google_maps_url: '' }]).mockRejectedValueOnce(new ApiError('已取消，沒有扣點', 428, 'charge_declined'))
+  render(<Panel locked={false} />)
+  fill()
+  send()
+  await screen.findByText('舊地點')
+  send()
+  await waitFor(() => expect(api.searchPlaces).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect((screen.getByRole('button', { name: '搜尋地點（會扣點）' }) as HTMLButtonElement).disabled).toBe(false))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText(/已取消|扣點失敗/)).toBeNull()
+  expect(screen.getByText('舊地點')).toBeTruthy()
 })

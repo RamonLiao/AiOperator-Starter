@@ -7,7 +7,7 @@ import { KEY_RE, PREFIX_RE, VALUE_MAX, companyScope } from './kv-store.mjs';
 import { loadCapabilities } from '../capabilities.mjs';
 import { createTokens } from './token.mjs';
 import { createCapRouter, createRegistry } from './cap-router.mjs';
-import { createLedger, fmtUsd } from './ledger.mjs';
+import { createLedger, fmtUsd, fmtCharge } from './ledger.mjs';
 import { createFilesHttp } from './files-http.mjs';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
@@ -80,6 +80,7 @@ export const NOT_FOUND_MESSAGE = '找不到這個項目';
 export const UPSTREAM_MESSAGE = '服務暫時無法使用';
 export const TIMEOUT_MESSAGE = '服務回應逾時';
 // 平台 _conn_headers 的 Google 類 409（逐字，全形逗號）：ops.yaml 沒宣告 google_scopes／宣告的範圍平台不開放／使用者沒連結 Google
+export const STILL_RUNNING_MESSAGE = '上一個動作還在處理中，請稍候再送';
 export const GOOGLE_NO_SCOPE_MESSAGE = '此項目未宣告 Google 權限';
 export const GOOGLE_SCOPE_NOT_ALLOWED_MESSAGE = '此項目要求的 Google 權限不開放';
 export const GOOGLE_NOT_LINKED_MESSAGE = '請先連結 Google';
@@ -96,11 +97,45 @@ export const GATE_MSG = {
   forbidden_request: [403, '請從工具頁操作'],
   pricing_missing: [503, '暫時無法計算這次的用量，這次的結果未提供、未扣點'],
   charge_unavailable: [503, '暫時無法完成扣點，這次的結果未提供'],
+  charge_confirm_required: [428, '這個動作需要先確認扣點'],
 };
 export const gateErr = (res, reason) => {
   const [status, message] = GATE_MSG[reason];
   json(res, status, { detail: { reason, message } });
 };
+
+// 扣點確認（同平台）：外框帶 ASK 表示會詢問使用者，OK 是使用者同意的金額（只收純十進位）。
+// 兩個都是 x-aip- 開頭，轉給後端前就丟掉；QUOTE 不在 RESP_KEEP，項目後端偽造不了
+const ASK_HEADER = 'x-aip-charge-ask';
+const OK_HEADER = 'x-aip-charge-ok';
+const ID_HEADER = 'x-aip-charge-id'; // 同意的是哪個動作（報價的 id，encodeURIComponent）
+const QUOTE_HEADER = 'x-aip-charge-quote';
+const OK_POINTS_HEADER = 'x-aip-charge-ok-points'; // 本機專用：同意的固定點數（OK 是美元，兩種單位分開比）
+const CHARGED_HEADER = 'x-aip-charged';
+const CHARGED_POINTS_HEADER = 'x-aip-charged-points'; // 本機專用：這次收的固定點數
+const OUTCOME_HEADER = 'x-aiop-outcome'; // 本機專用：這次請求的「本次扣點」明細
+const OK_RE = /^[0-9]+(?:\.[0-9]+)?$/;
+const OK_MAX_LEN = 32;
+
+// 免費端點：明確寫 points: 0。est_usd: 0 不算（可能用到收費能力，照跳框）
+const isFree = (ep) => ep.kind === 'paid' && ep.points === 0;
+const isCharging = (ep) => ep.kind === 'paid' && !isFree(ep);
+// 會扣點的端點（轉址規則用，同平台）：收費的 paid，或可用平台能力的 write（對話）
+const isBillable = (ep) => isCharging(ep) || (ep.kind === 'write' && ep.capabilities?.length > 0);
+
+// 付費與對話端點不可回轉址：瀏覽器跟著 307／308 走會帶著同意標頭把動作再送一次
+const REDIRECT_STATUS = [301, 302, 303, 307, 308];
+
+// 同意值帶的 id 要是這支端點的；缺、解不開、不符都算沒同意
+function sameAction(header, id) {
+  try { return header !== undefined && decodeURIComponent(header) === id; } catch (e) { return false; }
+}
+
+// 使用者同意的上限：缺、格式不對都回 null
+const agreedNumber = (v) => (v !== undefined && v.length <= OK_MAX_LEN && OK_RE.test(v) ? Number(v) : null);
+
+// 這支付費端點要預扣的金額（USD）：詢問時的報價與執行時的預扣是同一個數。固定點數不在裡面（本機沒有點數餘額）
+const holdUsd = (ep) => Number(ep.est_usd ?? 0) + Number(ep.cap_est_usd ?? 0);
 
 // manifest 的 endpoint path 的 {name}、{name:型別} 區段，語意同平台的路徑轉換器：
 // {x}／{x:str}＝單段（不含 /）、{x:path}＝可跨段、{x:int}＝數字、{x:float}＝數字或小數、{x:uuid}＝UUID。
@@ -219,9 +254,9 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   // 平台廠商路由的 body 上限（caps.limits.vendor_body_max）；與外框 bridge 的 MAX_BODY 是不同層
   vendorBodyMax = caps.limits.vendor_body_max, providers = {}, registry = createRegistry(),
   ledger = createLedger({ caps, now }),
-  // manifest 宣告的端點（原樣）：[{ method, path, kind, est_usd, cap_est_usd }]；不在清單內的請求回 404（同平台）
+  // manifest 宣告的端點（原樣）：[{ method, path, kind, est_usd, cap_est_usd, capabilities }]；不在清單內的請求回 404（同平台）
   endpoints = [],
-  // 有 cap_est_usd 的 paid 端點總時限放寬到 timeout_sec_with_cap_est；drain 等 drain_sec 秒；計時器可注入（測試用假時鐘）
+  // 有 cap_est_usd 的 paid 端點、宣告 capabilities 的 write 端點總時限放寬到 timeout_sec_with_cap_est；drain 等 drain_sec 秒；計時器可注入（測試用假時鐘）
   capTotalTimeoutMs = caps.limits.timeout_sec_with_cap_est * 1000, drainMs = caps.limits.drain_sec * 1000,
   timers = { setTimeout, clearTimeout },
   // 終端機診斷輸出（每個 paid 請求一行）；預設不輸出
@@ -243,10 +278,27 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
     const hits = matchers.filter((m) => m.ep.method === method && m.match(p));
     return hits.length === 1 ? hits[0].ep : null;
   };
-  // 本頁面「最近一次 paid 請求」的結果（外框顯示「本次扣點」用）：結算後記 settled，被擋下（未轉送／未結算）記 blocked；seq 每次 +1
+  // 轉址目的地是不是本項目會扣點的端點（不分 method：307／308 保留 method，其餘瀏覽器改用 GET）；編碼前後都比
+  const leadsToCharge = (loc) => {
+    const raw = loc.split('#')[0].split('?')[0];
+    return matchers.some((m) => isBillable(m.ep) && (m.match(raw) || m.match(unquote(raw))));
+  };
+  // 本頁面「最近一次計費請求」（paid，或有花平台能力費的對話類 write）的結果（外框顯示「本次扣點」用）：結算後記 settled，被擋下（未轉送／未結算）記 blocked；seq 每次 +1
   let outcomeSeq = 0;
   let lastOutcome = null;
   const setOutcome = (o) => { outcomeSeq += 1; lastOutcome = { seq: outcomeSeq, ...o }; };
+  // 外框的顯示一律看「這一次的回應」：共用的 lastOutcome 會混到別的分頁與重新整理前的請求。
+  // 後端的同名標頭不在 RESP_KEEP，偽造不了
+  function tagOutcome(res, o) {
+    setOutcome(o);
+    if (!res.headersSent && !res.destroyed) res.setHeader(OUTCOME_HEADER, JSON.stringify(lastOutcome));
+  }
+  // 實扣金額（USD）與固定點數，條件同平台：外框帶了詢問標記、大於 0 才給
+  function tagCharged(req, res, last) {
+    if (req.headers[ASK_HEADER] !== '1' || res.headersSent || res.destroyed) return;
+    if (last.chargedUsd > 0) res.setHeader(CHARGED_HEADER, String(last.chargedUsd));
+    if (last.points > 0) res.setHeader(CHARGED_POINTS_HEADER, String(last.points));
+  }
   let noticed = false;
   let scopeNoticed = false;
   // 同平台 _full_scope／_conn_headers：簡寫（drive.file）補 base、其餘原樣；去重排序後以空白相接再切開逐一比白名單
@@ -281,6 +333,7 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
     return { token: googleToken };
   }
   const paidLocks = new Set(); // 進行中的 paid：鍵＝mid|staffid（同平台：以使用者為單位）
+  const capUsers = new Map(); // mid|staffid → 進行中的「write＋平台能力」請求數（不是計費鎖）
   const scope = `${item}|${mid}|${staffid}`;
   const cScope = companyScope(item, mid);
   const up = new URL(upstream);
@@ -299,14 +352,60 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   function sayCharge(where, last, gate) {
     if (!last) return;
     const gateNote = gate ? '；結果未提供（' + GATE_MSG[gate][0] + ' ' + GATE_MSG[gate][1] + '）' : '';
-    say(where + '：本次扣點 ' + fmtUsd(last.chargedUsd) + '（項目 ' + fmtUsd(last.estUsd) + '＋平台能力 ' + fmtUsd(last.capUsd)
+    const own = last.points > 0 ? last.points + ' 點' : fmtUsd(last.estUsd);
+    say(where + '：本次扣點 ' + fmtCharge(last.points ?? 0, last.chargedUsd) + '（項目 ' + own + '＋平台能力 ' + fmtUsd(last.capUsd)
       + (last.capEstimated ? '，能力費為上限估價' : '') + '），' + (last.estCharged ? '項目費已收' : '項目費未收') + '；餘額 ' + fmtUsd(last.balanceUsd) + gateNote);
+  }
+
+  // 對話類 write 的結算：已花的能力成本扣一次（沒花就不記）。押額放在扣完之後；失敗只記訊息，不扣住結果。
+  async function settleWrite(where, rid, req, res) {
+    try {
+      const entry = await registry.drain(rid, { drainMs, timers });
+      const capUsd = entry?.spentUsd ?? 0;
+      if (capUsd <= 0) return;
+      ledger.settle({ capUsd, capEstimated: entry.capEstimated });
+      const last = ledger.last(); // 與 settle 之間沒有 await：一定是這一筆
+      sayCharge(where, last);
+      tagCharged(req, res, last);
+      tagOutcome(res, { type: 'settled', last });
+    } catch (e) {
+      say(where + '：結算失敗（帳本讀寫失敗），回應照常送出');
+    } finally {
+      ledger.releaseCapHold(rid);
+    }
+  }
+
+  // 付費端點執行前：回 null＝照常往下走；回 { reason, message?, quote? }＝不執行。不拿鎖、不登記預扣、不讀 body。
+  async function chargeQuestion(req, ep) {
+    if (req.headers[ASK_HEADER] !== '1') {
+      // 直接開網址的付費 GET 繞過確認框；沒標記的 POST 等照舊
+      return req.method === 'GET' ? { reason: 'charge_confirm_required', message: '請重新整理頁面後再試' } : null;
+    }
+    if (paidLocks.has(mid + '|' + staffid)) return { reason: 'paid_in_flight' };
+    const capEst = Number(ep.cap_est_usd ?? 0);
+    const usd = Number(holdUsd(ep).toFixed(6)); // 6 位內不會寫成指數記號，外框原樣帶回來才比得過
+    const points = ep.points ?? 0;
+    const ok = agreedNumber(req.headers[OK_HEADER]);
+    const okPoints = agreedNumber(req.headers[OK_POINTS_HEADER] ?? '0');
+    const id = ep.method + ' ' + ep.path;
+    if (ok !== null && okPoints !== null && usd <= ok && points <= okPoints && sameAction(req.headers[ID_HEADER], id)) return null;
+    try { // 付不起預扣就別跳框
+      if ((await ledger.available()) < holdUsd(ep) - 1e-12) return { reason: 'insufficient_points' };
+    } catch (e) { return { reason: 'charge_unavailable' }; }
+    return { reason: 'charge_confirm_required', quote: { id, usd, approx: capEst > 0, extra: capEst <= 0, ...(points > 0 ? { points } : {}) } };
   }
 
   async function handleVendor(req, res) {
     // 所有 /v1/vendor/* 回應（含錯誤）一律帶強制標頭；writeHead 會合併 setHeader 的值
     for (const [k, v] of Object.entries(VENDOR_FORCED_HEADERS)) res.setHeader(k, v);
     let paid = null; // paid 請求的生命週期狀態：{ key, hold, rid, settled }
+    let chat = null; // 宣告 capabilities 的 write：{ key, rid }
+    const releaseChat = () => { // 放掉這個使用者的名額（冪等）
+      if (!chat || chat.key === null) return;
+      const n = capUsers.get(chat.key) - 1;
+      if (n > 0) capUsers.set(chat.key, n); else capUsers.delete(chat.key);
+      chat.key = null;
+    };
     // 放掉鎖、預扣與登記（冪等）；已結算的不再放預扣
     const releasePaid = async () => {
       if (!paid) return;
@@ -333,14 +432,25 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
       const declared = req.headers['content-length'];
       if (declared !== undefined && /^\d+$/.test(declared) && Number(declared) > vendorBodyMax) {
         req.resume();
-        if (ep.kind === 'paid') setOutcome({ type: 'blocked', reason: 'payload_too_large' });
+        if (isCharging(ep)) tagOutcome(res, { type: 'blocked', reason: 'payload_too_large' });
         return gateErr(res, 'payload_too_large');
       }
-      if (ep.kind === 'paid') {
+      if (isCharging(ep)) {
+        const q = await chargeQuestion(req, ep);
+        if (q) {
+          req.resume();
+          if (q.quote) res.setHeader(QUOTE_HEADER, JSON.stringify(q.quote));
+          else if (q.reason !== 'charge_confirm_required') {
+            say(where + '：被擋下（' + GATE_MSG[q.reason][0] + ' ' + GATE_MSG[q.reason][1] + '），未扣點');
+            tagOutcome(res, { type: 'blocked', reason: q.reason });
+          }
+          if (q.message) return json(res, GATE_MSG[q.reason][0], { detail: { reason: q.reason, message: q.message } });
+          return gateErr(res, q.reason);
+        }
         const key = mid + '|' + staffid;
         if (paidLocks.has(key)) {
           say(where + '：被擋下（429 同一帳號已有計費工作進行中），未扣點；可用餘額 ' + bal());
-          setOutcome({ type: 'blocked', reason: 'paid_in_flight' });
+          tagOutcome(res, { type: 'blocked', reason: 'paid_in_flight' });
           return gateErr(res, 'paid_in_flight');
         }
         paidLocks.add(key);
@@ -348,7 +458,7 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
       }
       const body = await readBody(req, vendorBodyMax);
       if (body === null) {
-        if (paid) setOutcome({ type: 'blocked', reason: 'payload_too_large' });
+        if (paid) tagOutcome(res, { type: 'blocked', reason: 'payload_too_large' });
         await releasePaid();
         return gateErr(res, 'payload_too_large');
       }
@@ -359,27 +469,41 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
       const requestId = crypto.randomUUID();
       headers['x-aip-request-id'] = requestId;
       let totalMs = totalTimeoutMs;
-      if (paid) {
+      if (ep.kind === 'write' && ep.capabilities?.length) {
+        const key = mid + '|' + staffid;
+        const running = capUsers.get(key) ?? 0; // 檢查與累計之間沒有 await
+        if (running >= caps.limits.write_max_per_user) return json(res, 429, { detail: STILL_RUNNING_MESSAGE });
+        capUsers.set(key, running + 1);
+        chat = { key, rid: requestId };
+        totalMs = Math.max(totalMs, capTotalTimeoutMs);
+        registry.open(requestId, { deadline: now() + totalMs, test_mid: testMid, allowed: ep.capabilities });
+        headers['x-aip-callback-token'] = issueToken(requestId, 'write');
+      } else if (paid) {
         // 預檢：預扣 est_usd＋cap_est_usd；不足 402、帳本讀寫失敗 503（fail closed），都不轉送
-        const hold = Number(ep.est_usd ?? 0) + Number(ep.cap_est_usd ?? 0);
+        const hold = holdUsd(ep);
         let avail;
         let ok;
         try { avail = await ledger.available(); ok = await ledger.prehold(hold); } catch (e) {
           await releasePaid();
           say(where + '：被擋下（503 帳本讀寫失敗），未扣點');
-          setOutcome({ type: 'blocked', reason: 'charge_unavailable' });
+          tagOutcome(res, { type: 'blocked', reason: 'charge_unavailable' });
           return gateErr(res, 'charge_unavailable');
         }
         if (!ok) {
           await releasePaid();
           say(where + '：被擋下（402 點數不足），需預扣 ' + fmtUsd(hold) + '、未轉送、未扣點；可用餘額 ' + bal());
-          setOutcome({ type: 'blocked', reason: 'insufficient_points' });
+          tagOutcome(res, { type: 'blocked', reason: 'insufficient_points' });
           return gateErr(res, 'insufficient_points');
         }
         paid.hold = hold;
         if (Number(ep.cap_est_usd ?? 0) > 0) totalMs = Math.max(totalMs, capTotalTimeoutMs);
         paid.rid = requestId;
         registry.open(requestId, { deadline: now() + totalMs, avail_usd: avail, test_mid: testMid });
+        headers['x-aip-callback-token'] = issueToken(requestId, 'paid');
+      } else if (isFree(ep)) {
+        // 沒有鎖、預扣與結算；登記只為了讓收費能力回 403
+        registry.open(requestId, { deadline: now() + totalMs, free: true });
+        res.once('close', () => registry.close(requestId));
         headers['x-aip-callback-token'] = issueToken(requestId, 'paid');
       } else {
         headers['x-aip-callback-token'] = issueToken(requestId);
@@ -406,7 +530,8 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
           const drainTimedOut = entry?.drainTimedOut ?? false;
           const failed = o.aborted === true || o.detail !== undefined || o.status >= 400;
           const vendorOk = !o.aborted && o.detail === undefined && o.status >= 200 && o.status < 300;
-          const charge = (c, ok) => ledger.settle({ holdUsd: p.hold, estUsd: Number(ep.est_usd ?? 0), capUsd: c, vendorOk: ok, capEstimated });
+          let mine; // 這一筆的結算明細：settle 之後立刻讀，之後別的請求會蓋掉 ledger.last()
+          const charge = (c, ok) => { ledger.settle({ holdUsd: p.hold, estUsd: Number(ep.est_usd ?? 0), points: ep.points ?? 0, capUsd: c, vendorOk: ok, capEstimated }); mine = ledger.last(); };
           let out = o;
           if (failed && capUsd <= 0 && !drainTimedOut) {
             // 廠商失敗且沒花能力成本：原樣回廠商的回應、不扣（優先於計量問題，順序同平台 gate._paid）
@@ -426,20 +551,27 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
             }
           }
           p.settled = true;
-          sayCharge(where, ledger.last(), out.gate);
-          setOutcome({ type: 'settled', last: ledger.last(), ...(out.gate ? { gate: out.gate } : {}) });
+          sayCharge(where, mine, out.gate);
+          tagCharged(req, res, mine);
+          tagOutcome(res, { type: 'settled', last: mine, ...(out.gate ? { gate: out.gate } : {}) });
           if (out.gate) { if (!res.destroyed && !res.writableEnded) gateErr(res, out.gate); } else send(out);
         } catch (e) {
           await releasePaid();
           say(where + '：結算失敗（503 帳本讀寫失敗），這次結果未提供');
-          setOutcome({ type: 'blocked', reason: 'charge_unavailable' });
+          tagOutcome(res, { type: 'blocked', reason: 'charge_unavailable' });
           if (!res.headersSent && !res.destroyed) gateErr(res, 'charge_unavailable');
           else res.destroy();
         } finally {
           await releasePaid();
         }
       };
-      const deliver = (o) => (paid ? settleAndSend(o) : send(o));
+      // 對話類 write：結帳後才送回應（外框收到回應就刷新餘額）；容器回錯、逾時、斷線，已花的能力費照扣
+      const settleChatAndSend = async (o) => {
+        releaseChat();
+        await settleWrite(where, chat.rid, req, res);
+        send(o);
+      };
+      const deliver = (o) => (paid ? settleAndSend(o) : chat ? settleChatAndSend(o) : send(o));
       // 同平台順序：paid 預扣與登記之後、送給後端之前；409 走閘道自己的錯誤路徑（paid 照失敗結算：不收項目費、放預扣與鎖）
       const g = googleConn(ep);
       if (g?.detail !== undefined) return deliver({ status: 409, detail: g.detail });
@@ -476,6 +608,9 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
           // Location：不能重複、必須在本項目前綴下，否則整個回應換成 502（同平台；paid 照失敗結算，不收項目費）
           const locs = ures.rawHeaders.filter((h, i) => i % 2 === 0 && h.toLowerCase() === 'location').length;
           if (locs > 0 && (locs !== 1 || !safeLocation(String(ures.headers.location), item))) return deliver({ status: 502, detail: UPSTREAM_MESSAGE });
+          if (REDIRECT_STATUS.includes(ures.statusCode) && (paid || chat || (locs === 1 && leadsToCharge(String(ures.headers.location))))) {
+            return deliver({ status: 502, detail: UPSTREAM_MESSAGE });
+          }
           const out = {};
           for (const h of RESP_KEEP) if (ures.headers[h] !== undefined) out[h] = ures.headers[h];
           out['content-length'] = data.length;
@@ -492,11 +627,12 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
         settled = true;
         timers.clearTimeout(timer);
         ureq.destroy();
-        if (paid) deliver({ aborted: true });
+        if (paid || chat) deliver({ aborted: true });
       });
       ureq.end(body);
     } catch (e) {
       await releasePaid();
+      if (chat) { releaseChat(); await settleWrite(req.method + ' ' + req.url, chat.rid, req, res); }
       if (!res.headersSent) json(res, 502, { detail: UPSTREAM_MESSAGE });
     }
   }
@@ -507,7 +643,7 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
       const u = new URL(req.url, 'http://x');
       const p = u.pathname;
       // cap 路由自己驗 token（read／write token 要回 410，不是 401）
-      const cm = /^\/_aiop\/callback\/cap\/([^/]*)$/.exec(p);
+      const cm = /^\/_aiop\/callback\/(?:cap|v1\/capabilities)\/([^/]*)$/.exec(p);
       if (cm) return await capRouter.handle(req, res, cm[1]);
       // 檢查順序同平台：token → key → body 大小 → json → store
       const claims = verify(req);
@@ -561,8 +697,11 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
     }
   }
 
+  // 同平台的對話扣點說明條件：有端點宣告 capabilities（只有 write 能宣告；paid 用能力不算）
+  const hasChat = endpoints.some((e) => e.kind === 'write' && e.capabilities?.length > 0);
+
   return {
-    handleVendor, handleCallback, handleUpload: filesHttp.upload, fileSlotsInUse: filesHttp.slotsInUse,
+    hasChat, handleVendor, handleCallback, handleUpload: filesHttp.upload, fileSlotsInUse: filesHttp.slotsInUse,
     registry, tokens, ledger, outcome: () => lastOutcome,
   };
 }

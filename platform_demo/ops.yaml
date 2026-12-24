@@ -14,7 +14,7 @@ endpoints:
   - { method: GET, path: /files/saved, kind: read }
   - { method: GET, path: /files/pending, kind: read }
   # 網頁抓取
-  - { method: POST, path: /fetch, kind: paid, est_usd: 0.01 }
+  - { method: POST, path: /fetch, kind: paid, points: 1 }
   # 文字生成（LLM）
   - { method: POST, path: /llm, kind: paid, est_usd: 0.01, cap_est_usd: 0.002 }
   # 圖片文字辨識（OCR）

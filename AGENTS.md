@@ -2,7 +2,7 @@
 
 這份檔案給在這個資料夾工作的 AI 開發工具（Claude Code、Cursor、Codex 等）讀。人類開發者請看 `README.md`。
 
-這個 repo 是「AI 營運官」服務項目（部署在平台）的開發新手包：`aiop/` 是平台的本機預覽與打包工具，`platform_demo/`（平台能力示範）、`daily_note/`、`drive_folders/` 與 `file_inbox/` 是範例項目。你的工作是在這裡做出一個新的服務項目，本機預覽與測試都過，最後打成上傳用的 zip。
+這個 repo 是「AI 營運官」服務項目（部署在平台）的開發新手包：`aiop/` 是平台的本機預覽與打包工具，`platform_demo/`（平台能力示範）、`daily_note/`、`drive_folders/`、`file_inbox/` 與 `chat_tools/`（對話＋工具呼叫）是範例項目。你的工作是在這裡做出一個新的服務項目，本機預覽與測試都過，最後打成上傳用的 zip。
 
 ## 開工前
 
@@ -39,7 +39,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 
 1. `npm run new -- <代號>`（用到平台能力時改用 `npm run pick -- <代號> --with <能力>`）。
 2. `manifest.yaml`：`display_name`、`domain`／`subdomain`（值只能從〈平台能力與項目分類〉選）、`short_desc`（40 字內）、`pain`（50 字內）、`vendor`、`contact`。要連開發商自己的外部服務，網域列在 `network.allow`；LLM、搜尋、地點、抓網頁、OCR 走平台能力（見下方硬規則），不要列它們的上游網域。
-3. `ops.yaml`：每支 API 一行，`kind` 是 `read`／`write`／`paid`（會產生費用的，例如呼叫 LLM，填 `paid` 並附 `est_usd`）。
+3. `ops.yaml`：每支 API 一行，`kind` 是 `read`／`write`／`paid`（會產生費用的，例如呼叫 LLM，填 `paid` 並在 `points`（固定扣點數，例如 `points: 5`，最多 1000）與 `est_usd`（美元，平台換算成點數）二選一；定價是「幾點」用 `points`，要跟著美元成本走用 `est_usd`；不收費的動作一般直接用 `read`／`write`，`points: 0` 只在平台另外通知某個能力須由 `paid` 端點呼叫、而你不收費時才需要；對話類端點例外，填 `write` 加 `capabilities: [llm]`，見下方硬規則第 5 點）。
 4. `schemas/request.json`、`schemas/response.json`。
 5. `backend/`：`router.py` 匯出 `router = APIRouter()`，業務邏輯放其他檔；`requirements.txt`。
 6. `frontend/`：`Page.tsx`、`api.ts`；改了相依套件就在 `frontend/` 重新產生 `package-lock.json`。
@@ -53,17 +53,18 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 
 預設照這段做。使用者要你自帶金鑰直連，先照「什麼時候停下來問」問清楚，不要自己決定。
 
-1. 需要 LLM、搜尋、地點、抓網頁、OCR，一律打 `${AIP_CALLBACK_URL}/cap/<kind>`（`kind`＝`llm`／`search`／`places`／`fetch`／`ocr`），帶這次請求的 `X-Aip-Callback-Token`。欄位、上限、錯誤碼以 `aiop/capabilities.json` 為準，寫法照 `daily_note/backend/` 的 cap 呼叫。不要直接呼叫 OpenAI、Brave、Google Places 等上游，也不要把它們列進 `network.allow`。
+1. 需要 LLM、搜尋、地點、抓網頁、OCR，一律打 `${AIP_CALLBACK_URL}/v1/capabilities/<kind>`（`kind`＝`llm`／`search`／`places`／`fetch`／`ocr`；舊路徑 `/cap/<kind>` 照常可用），帶這次請求的 `X-Aip-Callback-Token`。欄位、上限、錯誤碼以 `aiop/capabilities.json` 為準，寫法照 `daily_note/backend/` 的 cap 呼叫。不要直接呼叫 OpenAI、Brave、Google Places 等上游，也不要把它們列進 `network.allow`。
 2. 不自帶平台金鑰：`OPENAI_API_KEY`、`BRAVE_SEARCH_API_KEY`、`GOOGLE_PLACES_API_KEY` 這類名稱不得出現在程式、測試、`env.example`、`env.local`。`env.example` 只放開發商自己的服務金鑰（例如自家 CRM），不得要求使用者填平台金鑰。
-3. `npm run pack` 印出「警告:…平台能力已涵蓋」就是違反 1 或 2：照警告改成 `/cap/<kind>` 後重新打包，不要當成可以忽略的提醒。上架掃描用同一組規則。唯一例外：使用者已照「什麼時候停下來問」明確同意自帶金鑰直連（例如要用平台沒有的模型）——這時保留警告、在回報裡寫明是使用者同意的；警告點到的是開發商自己服務的變數（名稱剛好含 OPENAI／BRAVE／PLACES 這個詞——以 `_` 為界，不要求 KEY／TOKEN 結尾；名稱含 `AZURE` 這個詞（同樣以 `_` 為界，例如 `AZURE_OPENAI_KEY`）的不提醒），告訴使用者、不要改。
+3. `npm run pack` 印出「警告:…平台能力已涵蓋」就是違反 1 或 2：照警告改走平台能力後重新打包，不要當成可以忽略的提醒。上架掃描用同一組規則。唯一例外：使用者已照「什麼時候停下來問」明確同意自帶金鑰直連（例如要用平台沒有的模型）——這時保留警告、在回報裡寫明是使用者同意的；警告點到的是開發商自己服務的變數（名稱剛好含 OPENAI／BRAVE／PLACES 這個詞——以 `_` 為界，不要求 KEY／TOKEN 結尾；名稱含 `AZURE` 這個詞（同樣以 `_` 為界，例如 `AZURE_OPENAI_KEY`）的不提醒），告訴使用者、不要改。
 4. cap 回錯誤時，依錯誤碼分三類回給使用者，照 `daily_note/backend/router.py` 的 `CAP_ERRORS`：
 
 | 錯誤碼 | 回給使用者 | 會不會扣點 |
 |---|---|---|
 | `insufficient_points`、`request_limit`、`daily_limit`（402）；`call_limit`、`busy`（429）；`unavailable`（503）；`input_too_long`（400） | 同一個狀態碼，一句中文說原因與下一步（儲值、縮短內容、明天再試、稍後再試） | 說「這次不會扣點」 |
 | `timeout`（504）；上游回應無法解析 | 504／502，請稍後再試 | 說「這次可能已扣少量點數」 |
-| `invalid_token`、`forbidden_source`、`body_too_large`、`invalid_body`、`request_closed`、`model_not_allowed` | 502「服務暫時無法使用」（這些是程式問題，不要把錯誤碼給使用者看） | 說「這次不會扣點」 |
+| `invalid_token`、`forbidden_source`、`capability_not_declared`、`paid_capability_in_free_endpoint`、`body_too_large`、`invalid_body`、`request_closed`、`model_not_allowed` | 502「服務暫時無法使用」（這些是程式問題，不要把錯誤碼給使用者看） | 說「這次不會扣點」 |
 | 其他（平台 500、`upstream`、沒見過的錯誤碼） | 502「服務暫時無法使用」 | 說「這次可能已扣少量點數」 |
+5. 做「聊天操作」的功能（模型自己選工具）時：端點寫 `{ method: POST, path: /chat, kind: write, capabilities: [llm] }`，`llm` 帶 `tools` 與對話清單，照 `chat_tools/backend/`（迴圈最多 8 輪、`output` 整包帶回下一輪）。這種端點只能用 `llm`，其他能力回 `capability_not_declared`。模型不執行工具：不認得的工具名稱與壞參數回錯誤給模型，寫入、寄信一律由程式停下來等使用者按確認，工具回傳的內容只當資料。項目自己的工具名稱不得用 `aip_` 開頭。寫入工具必須以 `call_id` 做到重送不重做（回應遺失時使用者會再按一次確認）；寄信這類收不回的外部動作，要先用 `call_id` 記錄成功才執行。回應沒收到時不要宣稱「沒有執行」。
 
 ## 硬規則：Google 連線
 
@@ -101,7 +102,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 - 身分只讀請求標頭 `X-Aip-Mid`、`X-Aip-Staffid`，不自己解析 token。
 - 要存的資料用平台 KV，照 `daily_note/backend/kv.py` 的寫法，帶這次請求的 `X-Aip-Callback-Token`；要存檔案用平台的檔案介面（見〈硬規則：檔案上傳與存放〉）。不要寫本機檔案；容器只有 `/tmp` 可寫。
 - 平台能力與平台金鑰照上面的「硬規則」。本機要測 cap 真結果，由使用者自己把金鑰填進 `<代號>/cap.local.env`（只有預覽閘道讀，不進後端環境、不打包）。你不要建立、讀取或改這個檔。
-- `llm` 只用 `aiop/capabilities.json` 列出的模型，不傳 `temperature` 與其他未列欄位；`est_usd` 與 `cap_est_usd` 都是 `ops.yaml` 裡各個 paid 端點的欄位（不是 manifest），照實估後寫進該端點。
+- `llm` 只在 `paid` 端點、或宣告 `capabilities: [llm]` 的 `write` 端點能用；只用 `aiop/capabilities.json` 列出的模型，不傳 `temperature` 與其他未列欄位；`points`／`est_usd`（二選一）與 `cap_est_usd` 都是 `ops.yaml` 裡各個 paid 端點的欄位（不是 manifest）；`est_usd`、`cap_est_usd` 照實估後寫進該端點。
 - 開發商自己的服務金鑰只從環境變數讀，名稱列在 `env.example`（每個變數上一行註明從哪申請、必填或選填，值留空）。本機的值放 `<代號>/env.local`。
 - 不執行系統指令、不讀全部環境變數、不讀寫項目以外的路徑、不連 `network.allow` 沒列的網域。
 - 錯誤回 4xx 與一句給使用者看的中文：寫原因與下一步。不回堆疊或原始錯誤。
@@ -114,7 +115,12 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 - 最外層不要用 `min-h-screen`。
 - 不要自己寫 `vite.config`、`index.html`、進入點，平台會注入。
 - 骨架由上到下：標題（12 字內）、步驟卡「步驟一、二、三」（一張卡做一件事、最多一顆主要按鈕）、結果。
-- 寫入外部、發訊息、扣點前，先讓使用者看到內容並確認。按鈕處理中要改字並停用。
+- 寫入外部、發訊息前，先讓使用者看到內容並確認（平台的扣點確認框不取代它）。按鈕處理中要改字並停用。
+- 扣點：項目不顯示點數或金額，也不做扣點確認（平台外框會跳確認框顯示點數；自己再做一個會連問兩次）。付費動作按一下就送出，按鈕可以寫「（會扣點）」。
+- 收到 `428` 且 `detail.reason` 是 `charge_declined`（使用者在平台的確認框取消）：安靜回到原畫面、按鈕恢復，不顯示錯誤。寫法照 `platform_demo/frontend/lib/`。
+- 收到 `detail.reason` 是 `result_unknown`（使用者確認後，平台沒有收到完整回應；只有平台會回，狀態碼不固定）：可能已執行並扣點，把 `detail.message` 原樣顯示，不可改寫成「不會扣點」，也不可自動重送。
+- 付費動作的頁面逾時不可短於 240 秒。
+- 付費與對話端點不要回轉址（301、302、303、307、308），直接回結果；回了會變成 502。
 - 錯誤用 `role="alert"` 顯示在該步驟內。輸入框字級 16px，圖示按鈕要有 `aria-label`。
 - 給人看的文字用繁體中文、全形標點，數字與單位之間空一格（`9,620 元`），不夾英文欄位代號。身分證等只顯示末四碼；token、secret 不回傳前端。
 
@@ -125,7 +131,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 不要做
 - 不要建立 `.env`、`*.pem` 或任何含金鑰的檔案，也不要把金鑰寫進程式碼或測試。
 - 不要修改 `aiop/`：那是平台同步的工具，改了會跟平台對不上。
-- 不要改 `platform_demo/`、`daily_note/`、`drive_folders/`、`file_inbox/`：那是範例，要參考就讀。
+- 不要改 `platform_demo/`、`daily_note/`、`drive_folders/`、`file_inbox/`、`chat_tools/`：那是範例，要參考就讀。
 
 ## 什麼時候停下來問
 

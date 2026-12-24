@@ -59,13 +59,40 @@ export function pyJsonDumpsLength(value) {
 // Python len() 數 code point，JS .length 數 UTF-16 code unit；astral 字元要照 Python 算 1
 const cpLen = (s) => (typeof s === 'string' ? [...s].length : 0);
 
+// Python json.dumps(ensure_ascii=False, separators=(",", ":")) 的輸出長度（code point）。
+// 對話清單與工具定義用這個算法；整數值的浮點數（1.0）JS 分不出來，照整數算。
+function pyCompactLength(v) {
+  if (typeof v === 'number') return pyNum(v).length;
+  if (typeof v === 'string') {
+    let n = 2;
+    for (const ch of v) {
+      const c = ch.codePointAt(0);
+      if (ch === '"' || ch === '\\' || (c < 0x20 && ESC[ch] !== undefined)) n += 2;
+      else n += c < 0x20 ? 6 : 1;
+    }
+    return n;
+  }
+  if (v === null || v === undefined || v === true) return 4;
+  if (v === false) return 5;
+  if (Array.isArray(v)) return 2 + Math.max(v.length - 1, 0) + v.reduce((n, x) => n + pyCompactLength(x), 0);
+  const keys = Object.keys(v);
+  return 2 + Math.max(keys.length - 1, 0) + keys.reduce((n, k) => n + pyCompactLength(k) + 1 + pyCompactLength(v[k]), 0);
+}
+
+/** llm 請求整個送上游的字數（保守當 token 數）；長度上限、加押、逾時照扣共用。value＝validateLlmBody 整理後的值。 */
+export function llmInputChars(value) {
+  const schema = value.json_schema;
+  return cpLen(value.instructions) + (schema === undefined || schema === null ? 0 : pyJsonDumpsLength(schema))
+    + (typeof value.input === 'string' ? cpLen(value.input) : pyCompactLength(value.input))
+    + (value.tools === undefined ? 0 : pyCompactLength(value.tools));
+}
+
 /** llm 呼叫被取消或逾時時照扣的上限估價（USD）：字元數當 input tokens、max_output_tokens 當 output tokens。 */
 export function estimateLlmUsd(caps, value) {
   const model = value.model ?? caps.llm.default_model;
   const price = caps.prices.llm[model];
   if (!price) return 0;
-  const inChars = cpLen(value.input) + cpLen(value.instructions)
-    + (value.json_schema === undefined || value.json_schema === null ? 0 : pyJsonDumpsLength(value.json_schema));
+  const inChars = llmInputChars(value);
   const cap = caps.llm.max_output_tokens;
   const outTok = Math.min(value.max_output_tokens ?? cap, cap);
   return (inChars * price.input_per_mtok) / 1e6 + (outTok * price.output_per_mtok) / 1e6;
@@ -81,6 +108,9 @@ export function estimateCancelUsd(caps, kind, value) {
 /** US$ 金額字串：最多 6 位小數、去尾零（終端機與外框的「本次扣點」同格式）。 */
 export const fmtUsd = (n) => 'US$' + String(Number(n.toFixed(6)));
 
+/** 固定點數與美元是兩種單位，分開列：「5 點」「5 點＋US$0.005」「US$0.5」。 */
+export const fmtCharge = (points, usd) => (points > 0 ? String(points) + ' 點' + (usd > 0 ? '＋' + fmtUsd(usd) : '') : fmtUsd(usd));
+
 // ---- 帳本 ----
 
 function dayOf(ms, tz) {
@@ -91,6 +121,8 @@ export function createLedger({ file, caps, now = Date.now, tz, balanceUsd = DEFA
   const zone = tz ?? caps?.limits?.daily_tz ?? DEFAULT_TZ;
   const state = { baseUsd: balanceUsd, balanceUsd, daily: { date: null, usd: 0 }, last: null };
   let holds = 0;
+  const capHolds = new Map(); // 對話類 write 請求的平台能力押額：requestId → USD（不是鎖；所有餘額判斷都要扣掉它）
+  const heldByCaps = (except) => [...capHolds].reduce((n, [id, usd]) => (id === except ? n : n + usd), 0);
 
   if (file && fs.existsSync(file)) {
     let saved;
@@ -119,20 +151,30 @@ export function createLedger({ file, caps, now = Date.now, tz, balanceUsd = DEFA
   }
 
   return {
-    /** 可用餘額（USD）＝餘額 − 進行中請求的預扣。 */
-    available() { return Math.max(0, state.balanceUsd - holds); },
+    /** 可用餘額（USD）＝餘額 − 進行中請求的預扣與押額。 */
+    available() { return Math.max(0, state.balanceUsd - holds - heldByCaps()); },
     /** 帳本餘額原值（USD），不扣進行中的預扣（標題列顯示用；預扣只給保險絲／預檢用）。 */
     balanceUsd() { return state.balanceUsd; },
     /** 預扣 usd；餘額不夠回 false（不預扣）。 */
     prehold(usd) {
-      if (state.balanceUsd - holds < usd - 1e-12) return false;
+      if (state.balanceUsd - holds - heldByCaps() < usd - 1e-12) return false;
       holds += usd;
       return true;
     },
+    /** 把這筆押額設成 usd；餘額扣掉其他預扣與押額後不夠 → false、原押額不動。讀取與比較之間沒有 await。 */
+    tryCapHold(id, usd) {
+      if (state.balanceUsd - holds - heldByCaps(id) < usd - 1e-12) return false;
+      capHolds.set(id, usd);
+      return true;
+    },
+    /** 呼叫結束，押額改成實際已花。已放掉的不寫回。 */
+    shrinkCapHold(id, usd) { if (capHolds.has(id)) capHolds.set(id, usd); },
+    releaseCapHold(id) { capHolds.delete(id); },
     release(usd) { holds = Math.max(0, holds - usd); },
     /** 結算：放掉預扣；廠商成功才收 est，平台能力成本（capUsd）一律收。餘額不為負（封頂）。 */
+    // points＝固定點數：只記錄、不從美元餘額扣；和 est 一樣廠商成功才收
     // 寫檔失敗 → 記憶體的扣款與 last 回滾、預扣不放（呼叫端以「沒扣」處理並自己 release）
-    settle({ holdUsd = 0, estUsd = 0, capUsd = 0, vendorOk = false, capEstimated = false } = {}) {
+    settle({ points = 0, holdUsd = 0, estUsd = 0, capUsd = 0, vendorOk = false, capEstimated = false } = {}) {
       const est = vendorOk ? estUsd : 0;
       const wanted = est + capUsd;
       const chargedUsd = Math.min(wanted, state.balanceUsd); // 餘額封頂：記實際扣掉的
@@ -141,6 +183,7 @@ export function createLedger({ file, caps, now = Date.now, tz, balanceUsd = DEFA
       state.last = {
         at: new Date(now()).toISOString(), estUsd: est, capUsd, chargedUsd,
         estCharged: vendorOk, capEstimated, balanceUsd: state.balanceUsd,
+        ...(points > 0 ? { points: vendorOk ? points : 0 } : {}),
       };
       try { persist(); } catch (e) { state.balanceUsd = before.balanceUsd; state.last = before.last; throw e; }
       holds = Math.max(0, holds - holdUsd);

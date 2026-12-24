@@ -13,7 +13,7 @@ vi.mock('./registry', async () => {
     const [result, setResult] = useState('')
     return h('div', null,
       h(ui.ConfirmAction, {
-        label: '送出 A（會扣點）', busyLabel: 'A 送出中…', summary: '這次會扣點', disabled: locked,
+        label: '寄出 A', busyLabel: 'A 寄出中…', summary: '將寄出的內容', disabled: locked,
         onConfirm: async () => {
           const r = await task.run(() => new Promise<string>((resolve) => { paid.calls += 1; paid.pending.push(resolve) }))
           if (r) setResult(r.value)
@@ -98,7 +98,7 @@ it('方向鍵切換分頁也會掛載新分頁', () => {
 it('A 分頁送出慢請求後切到 B：B 畫面不變；A 的結果晚回來後，切回 A 看得到結果，且沒有重送', async () => {
   // 為什麼重要：切走不能讓進行中的結果消失（使用者會以為沒做而重做），也不能讓它蓋掉別的分頁
   render(<Page locked={false} />)
-  fireEvent.click(screen.getByRole('button', { name: '送出 A（會扣點）' }))
+  fireEvent.click(screen.getByRole('button', { name: '寄出 A' }))
   fireEvent.click(screen.getByRole('button', { name: '確認送出' }))
   expect(paid.calls).toBe(1)
 
@@ -118,11 +118,11 @@ it('A 分頁送出慢請求後切到 B：B 畫面不變；A 的結果晚回來�
 
 it('A 分頁處理中切走再切回：仍顯示處理中，不能再送一次', () => {
   render(<Page locked={false} />)
-  fireEvent.click(screen.getByRole('button', { name: '送出 A（會扣點）' }))
+  fireEvent.click(screen.getByRole('button', { name: '寄出 A' }))
   fireEvent.click(screen.getByRole('button', { name: '確認送出' }))
   fireEvent.click(tab('分頁乙'))
   fireEvent.click(tab('分頁甲'))
-  expect((screen.getByRole('button', { name: 'A 送出中…' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: 'A 寄出中…' }) as HTMLButtonElement).disabled).toBe(true)
   expect(paid.calls).toBe(1)
 })
 
@@ -135,18 +135,18 @@ it('切走再切回，輸入內容還在', () => {
   expect((screen.getByLabelText('B 輸入') as HTMLInputElement).value).toBe('我打的字')
 })
 
-it('切換分頁本身不會呼叫任何 paid API（含第一次打開別的分頁）', () => {
+it('切換分頁本身不會呼叫任何 API（含第一次打開別的分頁）', () => {
   render(<Page locked={false} />)
   for (const n of ['分頁乙', '分頁甲', '分頁乙', '分頁甲']) fireEvent.click(tab(n))
   expect(paid.calls).toBe(0)
 })
 
-it('locked 時寫入與扣點按鈕都停用；解鎖後可按', () => {
+it('locked 時寫入按鈕都停用；解鎖後可按', () => {
   const { rerender } = render(<Page locked={true} />)
-  expect((screen.getByRole('button', { name: '送出 A（會扣點）' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button', { name: '寄出 A' }) as HTMLButtonElement).disabled).toBe(true)
   expect((screen.getByRole('button', { name: '寫入 A' }) as HTMLButtonElement).disabled).toBe(true)
   rerender(<Page locked={false} />)
-  expect((screen.getByRole('button', { name: '送出 A（會扣點）' }) as HTMLButtonElement).disabled).toBe(false)
+  expect((screen.getByRole('button', { name: '寄出 A' }) as HTMLButtonElement).disabled).toBe(false)
   expect((screen.getByRole('button', { name: '寫入 A' }) as HTMLButtonElement).disabled).toBe(false)
 })
 

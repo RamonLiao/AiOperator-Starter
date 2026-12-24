@@ -4,12 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 vi.mock('./api', () => ({ searchWeb: vi.fn() }))
 
-import opsYaml from '../../../ops.yaml?raw'
+import { ApiError } from '../../api'
 import * as api from './api'
-import Panel, { CAP_EST_USD, EST_USD } from './Panel'
+import Panel from './Panel'
 
-const line = opsYaml.split('\n').find((l) => l.includes('path: /search,'))!
-const opsNum = (k: string) => line.match(new RegExp('[ ,{]' + k + ': ([0-9.]+)'))?.[1]
 
 beforeEach(() => {
   vi.mocked(api.searchWeb).mockReset()
@@ -17,38 +15,19 @@ beforeEach(() => {
 afterEach(cleanup)
 
 const type = (v: string) => fireEvent.change(screen.getByRole('textbox', { name: /搜尋關鍵字/ }), { target: { value: v } })
-const open = () => fireEvent.click(screen.getByRole('button', { name: '搜尋（會扣點）' }))
-const confirm = () => fireEvent.click(screen.getByRole('button', { name: '確認送出' }))
+const send = () => fireEvent.click(screen.getByRole('button', { name: '搜尋（會扣點）' }))
 
-it('漂移守衛：金額常數與確認框都等於 ops.yaml 的 POST /search', () => {
-  // 為什麼重要：ops.yaml 改了金額，畫面還寫舊數字，使用者就是在不知情下被扣不同的點
-  expect(EST_USD).toBe(opsNum('est_usd'))
-  expect(CAP_EST_USD).toBe(opsNum('cap_est_usd'))
-  render(<Panel locked={false} />)
-  type('咖啡')
-  open()
-  const text = document.body.textContent ?? ''
-  expect(text).toContain('項目 US$' + opsNum('est_usd'))
-  expect(text).toContain('預估約 US$' + opsNum('cap_est_usd'))
-})
-
-it('未按確認不呼叫；按確認後才送，且送出的是畫面上顯示的內容', async () => {
+it('按一下就送出（扣點確認由平台負責），送出輸入框的內容；頁面不寫金額、不自己再問', async () => {
+  // 為什麼重要：項目自己再問一次，使用者會連按兩個確認框；自己寫的金額和平台算的會不一樣
   vi.mocked(api.searchWeb).mockResolvedValue([])
   render(<Panel locked={false} />)
   type('台北 咖啡')
-  open()
-  expect(screen.getByText(/台北 咖啡/)).toBeTruthy()
-  expect(api.searchWeb).not.toHaveBeenCalled()
-  confirm()
-  await waitFor(() => expect(api.searchWeb).toHaveBeenCalledWith('台北 咖啡'))
-})
-
-it('取消不送出', () => {
-  render(<Panel locked={false} />)
-  type('x')
-  open()
-  fireEvent.click(screen.getByRole('button', { name: '取消' }))
-  expect(api.searchWeb).not.toHaveBeenCalled()
+  send()
+  expect(api.searchWeb).toHaveBeenCalledWith('台北 咖啡')
+  expect(screen.queryByRole('button', { name: '確認送出' })).toBeNull()
+  expect(document.body.textContent).not.toContain('US$')
+  expect(document.body.textContent).toContain('Brave')
+  await screen.findByText(/沒有找到結果/)
 })
 
 it('空白或過長時按鈕停用；locked 也停用', () => {
@@ -71,8 +50,7 @@ it('送出中再按不重送', async () => {
   vi.mocked(api.searchWeb).mockReturnValue(new Promise((r) => (done = r)))
   render(<Panel locked={false} />)
   type('x')
-  open()
-  const ok = screen.getByRole('button', { name: '確認送出' })
+  const ok = screen.getByRole('button', { name: '搜尋（會扣點）' })
   fireEvent.click(ok)
   fireEvent.click(ok)
   const busy = (await screen.findByRole('button', { name: '搜尋中…' })) as HTMLButtonElement
@@ -90,8 +68,7 @@ it.each([
   vi.mocked(api.searchWeb).mockRejectedValue(new Error(msg))
   render(<Panel locked={false} />)
   type('x')
-  open()
-  confirm()
+  send()
   expect((await screen.findByRole('alert')).textContent).toContain(msg)
 })
 
@@ -106,8 +83,7 @@ it('搜尋結果網址只有 http／https 才做成連結，且帶 rel="noreferr
   ])
   render(<Panel locked={false} />)
   type('x')
-  open()
-  confirm()
+  send()
   await screen.findByText('安全')
   const links = Array.from(document.querySelectorAll('a'))
   expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://a.example/x', 'http://b.example/'])
@@ -119,8 +95,7 @@ it('標題與摘要當純文字顯示，不解析 HTML', async () => {
   vi.mocked(api.searchWeb).mockResolvedValue([{ title: '<img src=x onerror=alert(1)>', url: 'https://a.example', snippet: '<b>粗</b>' }])
   render(<Panel locked={false} />)
   type('x')
-  open()
-  confirm()
+  send()
   await screen.findByText('<b>粗</b>')
   expect(document.querySelector('img')).toBeNull()
   expect(document.querySelector('b')).toBeNull()
@@ -130,8 +105,7 @@ it('沒有結果時說明，而不是空白', async () => {
   vi.mocked(api.searchWeb).mockResolvedValue([])
   render(<Panel locked={false} />)
   type('x')
-  open()
-  confirm()
+  send()
   await screen.findByText(/沒有找到結果/)
 })
 
@@ -142,8 +116,7 @@ it('再次搜尋失敗時不留著上一次的結果', async () => {
   render(<Panel locked={false} />)
   type('x')
   for (let i = 0; i < 2; i++) {
-    open()
-    confirm()
+    send()
     if (i === 0) await screen.findByText('舊結果')
   }
   await screen.findByRole('alert')
@@ -156,8 +129,7 @@ it('失敗後改輸入：舊錯誤馬上消失', async () => {
   vi.mocked(api.searchWeb).mockRejectedValue(new Error('搜尋暫時無法使用。請稍後再試。'))
   render(<Panel locked={false} />)
   type('咖啡')
-  open()
-  confirm()
+  send()
   await screen.findByRole('alert')
   type('茶')
   expect(screen.queryByRole('alert')).toBeNull()
@@ -168,11 +140,27 @@ it('成功後改輸入：舊結果不留在新關鍵字旁；處理中輸入框�
   vi.mocked(api.searchWeb).mockReturnValue(new Promise((r) => (done = r)) as never)
   render(<Panel locked={false} />)
   type('咖啡')
-  open()
-  confirm()
+  send()
   expect((screen.getByRole('textbox', { name: /搜尋關鍵字/ }) as HTMLInputElement).disabled).toBe(true)
   done([{ title: '舊結果標題', url: 'https://a.example', snippet: 's' }])
   await screen.findByText('舊結果標題')
   type('茶')
   expect(screen.queryByText('舊結果標題')).toBeNull()
+})
+
+// ---- 使用者在平台的確認框按了取消（或逾時）----
+
+it('charge_declined：按鈕恢復、不顯示錯誤、上一次的結果照舊', async () => {
+  // 為什麼重要：取消不是錯誤；跳紅字或清掉結果，使用者會以為壞了或已經扣點
+  vi.mocked(api.searchWeb).mockResolvedValueOnce([{ title: '舊結果', url: 'https://a.example', snippet: '' }]).mockRejectedValueOnce(new ApiError('已取消，沒有扣點', 428, 'charge_declined'))
+  render(<Panel locked={false} />)
+  type('x')
+  send()
+  await screen.findByText('舊結果')
+  send()
+  await waitFor(() => expect(api.searchWeb).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect((screen.getByRole('button', { name: '搜尋（會扣點）' }) as HTMLButtonElement).disabled).toBe(false))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText(/已取消|扣點失敗/)).toBeNull()
+  expect(screen.getByText('舊結果')).toBeTruthy()
 })

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /chat 回應",
+  "description": "成功回 200。失敗回 {\"detail\": \"<中文原因與下一步>\"}。",
+  "type": "object",
+  "required": ["history", "reply", "pending"],
+  "additionalProperties": false,
+  "properties": {
+    "history": { "type": "array", "items": { "type": "object" }, "description": "下一次請求要原樣帶回", "examples": [[]] },
+    "reply": { "type": "string", "description": "給使用者看的回覆，當純文字顯示", "examples": ["記好了。"] },
+    "pending": {
+      "type": "array",
+      "description": "等使用者確認的寫入動作；空陣列＝沒有",
+      "items": {
+        "type": "object",
+        "required": ["call_id", "summary"],
+        "properties": { "call_id": { "type": "string" }, "summary": { "type": "string" } }
+      },
+      "examples": [[{ "call_id": "call_1", "summary": "新增記事：下週三要開會" }]]
+    }
+  }
+}

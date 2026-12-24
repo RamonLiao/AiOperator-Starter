@@ -7,7 +7,7 @@ export const MAX_UPLOAD = 52428800; // 50 MiB，只算檔案本身；與平台�
 export const WAF_PAD_LEN = 9000; // 上傳 body 前的墊料長度；與平台後端相同
 export const MAX_UPLOADS = 2; // 同時上傳數（與 fetch 的 MAX_INFLIGHT 分開計）
 // hello：bridge 載入時送一次，外框據此中止上一個頁面留下的上傳（同 window 的 postMessage 保序，必先於該頁任何 upload）
-export const MSG_TYPES = ['fetch', 'resize', 'upload', 'upload_abort', 'hello'];
+export const MSG_TYPES = ['fetch', 'resize', 'upload', 'upload_abort', 'hello', 'fetch_abort'];
 export const RESPONSE_HEADERS = ['content-type', 'content-disposition'];
 
 export const VENDOR_PAGE_HEADERS = {
@@ -90,9 +90,10 @@ export function validateMessage(data, item) {
 
   if (data.type === 'hello') return { ok: true, msg: { aiop: 1, type: 'hello' } };
   if (data.type === 'upload') return validateUpload(data);
-  if (data.type === 'upload_abort') {
+  // fetch_abort：bridge 不再等某個 fetch 了（頁面中止或逾時），外框據此關掉確認扣點框
+  if (data.type === 'upload_abort' || data.type === 'fetch_abort') {
     if (!validId(data.id)) return { ok: false, reason: 'bad_id' };
-    return { ok: true, msg: { aiop: 1, type: 'upload_abort', id: data.id } };
+    return { ok: true, msg: { aiop: 1, type: data.type, id: data.id } };
   }
 
   // fetch

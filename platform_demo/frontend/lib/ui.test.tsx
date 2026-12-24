@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
+import { ApiError } from '../api'
 import { Busy, ConfirmAction, useTask } from './ui'
 
 afterEach(cleanup)
@@ -172,4 +173,16 @@ it('useTask：cancel() 讓進行中的 run 變成被取代——結果與錯誤�
   await act(async () => { e.reject(new Error('舊的錯誤')) })
   expect(r2).toBeNull()
   expect(result.current.error).toBe('')
+})
+
+it('useTask：charge_declined 安靜結束——回 null、解除忙碌、不寫錯誤；其他錯誤照常顯示', async () => {
+  // 為什麼重要：使用者自己在平台的框按取消，項目不可當成失敗
+  const { result } = renderHook(() => useTask())
+  let r: unknown = 'x'
+  await act(async () => { r = await result.current.run(() => Promise.reject(new ApiError('已取消，沒有扣點', 428, 'charge_declined'))) })
+  expect(r).toBeNull()
+  expect(result.current.busy).toBe(false)
+  expect(result.current.error).toBe('')
+  await act(async () => { await result.current.run(() => Promise.reject(new ApiError('點數不足', 402, 'insufficient_points'))) })
+  expect(result.current.error).toBe('點數不足')
 })

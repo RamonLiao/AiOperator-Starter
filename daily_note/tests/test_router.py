@@ -312,7 +312,7 @@ def test_summary_without_callback_logs_names_not_values(client, monkeypatch, cap
 
 
 def test_ops_cap_est_usd_matches_llm_worst_case():
-    # 為什麼重要：cap_est_usd 是預扣與確認金額的依據；要等於 llm 單次上限估價（最大輸入 60000 字＋固定輸出上限）
+    # 為什麼重要：cap_est_usd 是預扣與確認框點數的依據；要等於 llm 單次上限估價（最大輸入 60000 字＋固定輸出上限）
     # 單價取自平台能力表 gpt-5.6-luna：input 0.2、output 1.2（美元／1M tokens）
     ops = (Path(__file__).resolve().parent.parent / "ops.yaml").read_text(encoding="utf-8")
     m = re.search(r"path: /summary,.*cap_est_usd: ([0-9.]+)", ops)

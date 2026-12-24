@@ -34,11 +34,12 @@ def test_routes_equal_ops_yaml():
     assert actual == declared
 
 
-def test_paid_endpoints_declare_est_usd():
-    # 為什麼重要：paid 沒有 est_usd，平台不知道要先扣多少，上架掃描也會退
+def test_paid_endpoints_declare_exactly_one_fee():
+    # 為什麼重要：paid 要有固定點數 points 或美元 est_usd 其中一個；沒有或兩個都填，上架掃描會退
     for e in _ops_endpoints():
         if e["kind"] == "paid":
-            assert "est_usd" in e and float(e["est_usd"]) >= 0, e
+            fees = [e[k] for k in ("points", "est_usd") if k in e]
+            assert len(fees) == 1 and float(fees[0]) >= 0, e
 
 
 def test_backend_has_no_dynamic_route_registration():

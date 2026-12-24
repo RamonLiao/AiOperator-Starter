@@ -5,13 +5,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('./api', () => ({ readImage: vi.fn() }))
 vi.mock('./resize', () => ({ resizeForOcr: vi.fn() }))
 
-import opsYaml from '../../../ops.yaml?raw'
+import { ApiError } from '../../api'
 import * as api from './api'
-import Panel, { CAP_EST_USD, EST_USD } from './Panel'
+import Panel from './Panel'
 import { resizeForOcr } from './resize'
 
-const line = opsYaml.split('\n').find((l) => l.includes('path: /ocr,'))!
-const opsNum = (k: string) => line.match(new RegExp('[ ,{]' + k + ': ([0-9.]+)'))?.[1]
 const IMG = { b64: 'QUJD', mime: 'image/jpeg' as const }
 
 beforeEach(() => {
@@ -25,33 +23,21 @@ const pick = (name = 'a.jpg') => {
   const input = screen.getByLabelText(/選擇圖片/) as HTMLInputElement
   fireEvent.change(input, { target: { files: [new File(['x'], name, { type: 'image/jpeg' })] } })
 }
-const open = () => fireEvent.click(screen.getByRole('button', { name: '辨識文字（會扣點）' }))
-const confirm = () => fireEvent.click(screen.getByRole('button', { name: '確認送出' }))
+const send = () => fireEvent.click(screen.getByRole('button', { name: '辨識文字（會扣點）' }))
 const trigger = () => screen.getByRole('button', { name: '辨識文字（會扣點）' }) as HTMLButtonElement
 
-it('漂移守衛：金額常數與確認框都等於 ops.yaml 的 POST /ocr', async () => {
-  expect(EST_USD).toBe(opsNum('est_usd'))
-  expect(CAP_EST_USD).toBe(opsNum('cap_est_usd'))
-  render(<Panel locked={false} />)
-  pick()
-  await waitFor(() => expect(trigger().disabled).toBe(false))
-  open()
-  const text = document.body.textContent ?? ''
-  expect(text).toContain('項目 US$' + opsNum('est_usd'))
-  expect(text).toContain('預估約 US$' + opsNum('cap_est_usd'))
-})
-
-it('沒選圖片時按鈕停用；選圖後先縮圖，按確認才送出縮好的結果', async () => {
+it('沒選圖片時按鈕停用；選圖後先縮圖，按一下就送出縮好的結果、頁面不寫金額', async () => {
   vi.mocked(api.readImage).mockResolvedValue('發票')
   render(<Panel locked={false} />)
   expect(trigger().disabled).toBe(true)
   pick()
   await waitFor(() => expect(trigger().disabled).toBe(false))
   expect(resizeForOcr).toHaveBeenCalledTimes(1)
-  open()
   expect(api.readImage).not.toHaveBeenCalled()
-  confirm()
-  await waitFor(() => expect(api.readImage).toHaveBeenCalledWith(IMG))
+  send()
+  expect(api.readImage).toHaveBeenCalledWith(IMG)
+  expect(screen.queryByRole('button', { name: '確認送出' })).toBeNull()
+  expect(document.body.textContent).not.toContain('US$')
   await screen.findByText('發票')
 })
 
@@ -77,8 +63,7 @@ it('改選另一張圖：舊圖縮完晚回來不能蓋掉新圖', async () => {
   await waitFor(() => expect(trigger().disabled).toBe(false))
   first(IMG)
   await new Promise((r) => setTimeout(r, 0))
-  open()
-  confirm()
+  send()
   await waitFor(() => expect(api.readImage).toHaveBeenCalledWith({ b64: 'TkVX', mime: 'image/jpeg' }))
 })
 
@@ -98,8 +83,7 @@ it('送出中再按不重送', async () => {
   render(<Panel locked={false} />)
   pick()
   await waitFor(() => expect(trigger().disabled).toBe(false))
-  open()
-  const ok = screen.getByRole('button', { name: '確認送出' })
+  const ok = screen.getByRole('button', { name: '辨識文字（會扣點）' })
   fireEvent.click(ok)
   fireEvent.click(ok)
   fireEvent.click(await screen.findByRole('button', { name: '辨識中…' }))
@@ -115,8 +99,7 @@ it.each([
   render(<Panel locked={false} />)
   pick()
   await waitFor(() => expect(trigger().disabled).toBe(false))
-  open()
-  confirm()
+  send()
   expect((await screen.findByRole('alert')).textContent).toContain(msg)
 })
 
@@ -126,19 +109,10 @@ it('不顯示預覽圖、不產生 data: 圖片；辨識結果當純文字', asy
   render(<Panel locked={false} />)
   pick()
   await waitFor(() => expect(trigger().disabled).toBe(false))
-  open()
-  confirm()
+  send()
   await screen.findByText(/<img src=x/)
   expect(document.querySelector('img')).toBeNull()
   expect(document.body.innerHTML).not.toMatch(new RegExp('da' + 'ta:|blo' + 'b:'))
-})
-
-it('確認框說明圖片會先縮小、身分資料先遮罩', async () => {
-  render(<Panel locked={false} />)
-  pick()
-  await waitFor(() => expect(trigger().disabled).toBe(false))
-  open()
-  expect(document.body.textContent).toMatch(/遮罩/)
 })
 
 it('縮圖中與辨識中：檔案欄停用，完成後恢復', async () => {
@@ -154,8 +128,7 @@ it('縮圖中與辨識中：檔案欄停用，完成後恢復', async () => {
   await waitFor(() => expect(fileInput().disabled).toBe(true))
   resized(IMG)
   await waitFor(() => expect(fileInput().disabled).toBe(false))
-  open()
-  confirm()
+  send()
   await waitFor(() => expect(fileInput().disabled).toBe(true))
   done('舊圖文字')
   await screen.findByText('舊圖文字')
@@ -167,9 +140,33 @@ it('選新圖：舊圖的辨識錯誤一起清掉', async () => {
   render(<Panel locked={false} />)
   pick('old.jpg')
   await waitFor(() => expect(trigger().disabled).toBe(false))
-  open()
-  confirm()
+  send()
   expect((await screen.findByRole('alert')).textContent).toContain('辨識失敗')
   pick('new.jpg')
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+})
+
+// ---- 使用者在平台的確認框按了取消（或逾時）----
+
+it('charge_declined：按鈕恢復、不顯示錯誤、上一次的結果照舊', async () => {
+  // 為什麼重要：取消不是錯誤；跳紅字或清掉結果，使用者會以為壞了或已經扣點
+  vi.mocked(api.readImage).mockResolvedValueOnce('舊文字').mockRejectedValueOnce(new ApiError('已取消，沒有扣點', 428, 'charge_declined'))
+  render(<Panel locked={false} />)
+  pick()
+  await waitFor(() => expect(trigger().disabled).toBe(false))
+  send()
+  await screen.findByText('舊文字')
+  send()
+  await waitFor(() => expect(api.readImage).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect((screen.getByRole('button', { name: '辨識文字（會扣點）' }) as HTMLButtonElement).disabled).toBe(false))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText(/已取消|扣點失敗/)).toBeNull()
+  expect(screen.getByText('舊文字')).toBeTruthy()
+})
+it('頁面說明圖片會先縮小、送到 OpenAI、身分資料先遮罩', () => {
+  // 為什麼重要：原本寫在確認框裡的資料去向，拿掉確認框後要留在頁面上
+  render(<Panel locked={false} />)
+  expect(document.body.textContent).toMatch(/縮小/)
+  expect(document.body.textContent).toMatch(/OpenAI/)
+  expect(document.body.textContent).toMatch(/遮罩/)
 })

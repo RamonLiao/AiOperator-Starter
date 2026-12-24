@@ -5,7 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // 目前版本的唯一來源：產生器、manifest 與 CHANGELOG 最新一節的標題都引用這裡（frontend/package.json 與 package-lock.json 要手動跟著改，維護端的版本一致性測試會比對）
-export const META = { code: 'platform_demo', version: '1.1.1', display_name: '平台能力示範' };
+export const META = { code: 'platform_demo', version: '1.3.0', display_name: '平台能力示範' };
 
 // 分頁順序（畫面與 ops.yaml 的先後都照這個）
 export const TAB_ORDER = ['資料存放', '檔案存放', '平台能力', 'Google', 'LINE', '外部服務', '下載與狀態'];
@@ -36,8 +36,9 @@ export function validateFeature(f) {
     if (!METHODS.includes(e.method)) fail(f.id, 'endpoint method 不合規則：' + e.method);
     if (typeof e.path !== 'string' || !e.path.startsWith('/')) fail(f.id, 'endpoint path 須以 / 開頭：' + e.path);
     if (!KINDS.includes(e.kind)) fail(f.id, 'endpoint kind 不合規則：' + e.kind);
-    if (e.kind === 'paid' && typeof e.est_usd !== 'number') fail(f.id, 'paid 端點 ' + e.path + ' 須有數字 est_usd');
-    if (e.kind !== 'paid' && (e.est_usd !== undefined || e.cap_est_usd !== undefined)) fail(f.id, '只有 paid 端點可以帶 est_usd／cap_est_usd：' + e.path);
+    const fees = [e.points, e.est_usd].filter((v) => v !== undefined);
+    if (e.kind === 'paid' && (fees.length !== 1 || typeof fees[0] !== 'number')) fail(f.id, 'paid 端點 ' + e.path + ' 須有數字 points 或 est_usd（二選一）');
+    if (e.kind !== 'paid' && (fees.length || e.cap_est_usd !== undefined)) fail(f.id, '只有 paid 端點可以帶 points／est_usd／cap_est_usd：' + e.path);
   }
   for (const v of f.env) if (!v || typeof v.name !== 'string' || typeof v.note !== 'string') fail(f.id, 'env 每筆須有 name 與 note');
   if (!f.local || !['full', 'fake', 'remote'].includes(f.local.kind) || typeof f.local.preview !== 'string' || !f.local.preview.trim() || typeof f.local.test !== 'string' || !f.local.test.trim()) fail(f.id, '缺少 local.kind（full、fake、remote 其一）、local.preview、local.test（本機預覽與測試機各自要驗什麼）');
@@ -81,6 +82,7 @@ function endpointLine(e) {
   const parts = ['method: ' + e.method, 'path: ' + e.path, 'kind: ' + e.kind];
   const conn = connList(e.conn);
   if (conn.length) parts.push('conn: ' + (conn.length === 1 ? conn[0] : '[' + conn.join(', ') + ']'));
+  if (e.points !== undefined) parts.push('points: ' + e.points);
   if (e.est_usd !== undefined) parts.push('est_usd: ' + e.est_usd);
   if (e.cap_est_usd !== undefined) parts.push('cap_est_usd: ' + e.cap_est_usd);
   return '  - { ' + parts.join(', ') + ' }';

@@ -4,12 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 vi.mock('./api', () => ({ fetchPage: vi.fn() }))
 
-import opsYaml from '../../../ops.yaml?raw'
+import { ApiError } from '../../api'
 import * as api from './api'
-import Panel, { EST_USD } from './Panel'
+import Panel from './Panel'
 
-const line = opsYaml.split('\n').find((l) => l.includes('path: /fetch,'))!
-const opsNum = (k: string) => line.match(new RegExp('[ ,{]' + k + ': ([0-9.]+)'))?.[1]
 
 beforeEach(() => {
   vi.mocked(api.fetchPage).mockReset()
@@ -17,29 +15,18 @@ beforeEach(() => {
 afterEach(cleanup)
 
 const type = (v: string) => fireEvent.change(screen.getByRole('textbox', { name: /網址/ }), { target: { value: v } })
-const open = () => fireEvent.click(screen.getByRole('button', { name: '抓取網頁（會收項目費）' }))
-const confirm = () => fireEvent.click(screen.getByRole('button', { name: '確認送出' }))
+const send = () => fireEvent.click(screen.getByRole('button', { name: '抓取網頁（會收項目費）' }))
 
-it('漂移守衛：項目費等於 ops.yaml，且 ops.yaml 沒有 cap_est_usd', () => {
-  expect(EST_USD).toBe(opsNum('est_usd'))
-  expect(opsNum('cap_est_usd')).toBeUndefined()
-  render(<Panel locked={false} />)
-  type('https://a.example')
-  open()
-  const text = document.body.textContent ?? ''
-  expect(text).toContain('這個能力本身不收費，只收項目費 US$' + opsNum('est_usd'))
-  expect(text).not.toContain('預估約')
-})
-
-it('未按確認不呼叫；確認後才送', async () => {
+it('按一下就送出（扣點確認由平台負責）；頁面不寫金額、不自己再問', async () => {
   vi.mocked(api.fetchPage).mockResolvedValue({ final_url: 'https://a.example/', status: 200, content_type: 'text/html', text: 'hi' })
   render(<Panel locked={false} />)
   type('https://a.example')
-  open()
-  expect(screen.getByText(/https:\/\/a\.example/)).toBeTruthy()
-  expect(api.fetchPage).not.toHaveBeenCalled()
-  confirm()
-  await waitFor(() => expect(api.fetchPage).toHaveBeenCalledWith('https://a.example'))
+  send()
+  expect(api.fetchPage).toHaveBeenCalledWith('https://a.example')
+  expect(screen.queryByRole('button', { name: '確認送出' })).toBeNull()
+  expect(document.body.textContent).not.toContain('US$')
+  expect(document.body.textContent).not.toMatch(/\d\s*點/) // 固定點數也由平台框顯示，改價時畫面不會過期
+  await screen.findByText('hi')
 })
 
 it('不是 http／https 開頭、空白、超過 2048 字都停用按鈕', () => {
@@ -58,8 +45,7 @@ it('送出中再按不重送', async () => {
   vi.mocked(api.fetchPage).mockReturnValue(new Promise((r) => (done = r)) as never)
   render(<Panel locked={false} />)
   type('https://a.example')
-  open()
-  const ok = screen.getByRole('button', { name: '確認送出' })
+  const ok = screen.getByRole('button', { name: '抓取網頁（會收項目費）' })
   fireEvent.click(ok)
   fireEvent.click(ok)
   fireEvent.click(await screen.findByRole('button', { name: '抓取中…' }))
@@ -74,8 +60,7 @@ it.each([
   vi.mocked(api.fetchPage).mockRejectedValue(new Error(msg))
   render(<Panel locked={false} />)
   type('https://a.example')
-  open()
-  confirm()
+  send()
   expect((await screen.findByRole('alert')).textContent).toContain(msg)
 })
 
@@ -89,8 +74,7 @@ it('抓回的網頁文字當純文字顯示：不產生元素、不執行', asyn
   })
   render(<Panel locked={false} />)
   type('https://a.example')
-  open()
-  confirm()
+  send()
   await screen.findByText(/<script>alert\(2\)<\/script>/)
   expect(document.querySelector('img')).toBeNull()
   expect(document.querySelector('script')).toBeNull()
@@ -101,8 +85,7 @@ it('顯示最終網址與狀態碼', async () => {
   vi.mocked(api.fetchPage).mockResolvedValue({ final_url: 'https://a.example/home', status: 404, content_type: 'text/html', text: '' })
   render(<Panel locked={false} />)
   type('https://a.example')
-  open()
-  confirm()
+  send()
   await screen.findByText(/https:\/\/a\.example\/home/)
   expect(screen.getByText(/404/)).toBeTruthy()
 })
@@ -126,8 +109,7 @@ it('失敗後改輸入：舊錯誤馬上消失（不等下一次送出）', asyn
   vi.mocked(api.fetchPage).mockRejectedValue(new Error('無法連到這個網址。請檢查網址後再試。'))
   render(<Panel locked={false} />)
   type('https://a.example')
-  open()
-  confirm()
+  send()
   await screen.findByRole('alert')
   type('https://b.example')
   expect(screen.queryByRole('alert')).toBeNull()
@@ -138,11 +120,27 @@ it('成功後改輸入：舊結果不留在新網址旁；處理中輸入框停�
   vi.mocked(api.fetchPage).mockReturnValue(new Promise((r) => (done = r)) as never)
   render(<Panel locked={false} />)
   type('https://a.example')
-  open()
-  confirm()
+  send()
   expect((screen.getByRole('textbox', { name: /網址/ }) as HTMLInputElement).disabled).toBe(true)
   done({ final_url: 'https://a.example/', status: 200, content_type: 'text/html', text: '舊頁面內容' })
   await screen.findByText('舊頁面內容')
   type('https://b.example')
   expect(screen.queryByText('舊頁面內容')).toBeNull()
+})
+
+// ---- 使用者在平台的確認框按了取消（或逾時）----
+
+it('charge_declined：按鈕恢復、不顯示錯誤、上一次的結果照舊', async () => {
+  // 為什麼重要：取消不是錯誤；跳紅字或清掉結果，使用者會以為壞了或已經扣點
+  vi.mocked(api.fetchPage).mockResolvedValueOnce({ final_url: 'https://a.example/', status: 200, content_type: 'text/html', text: '舊內容' }).mockRejectedValueOnce(new ApiError('已取消，沒有扣點', 428, 'charge_declined'))
+  render(<Panel locked={false} />)
+  type('https://a.example')
+  send()
+  await screen.findByText('舊內容')
+  send()
+  await waitFor(() => expect(api.fetchPage).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect((screen.getByRole('button', { name: '抓取網頁（會收項目費）' }) as HTMLButtonElement).disabled).toBe(false))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText(/已取消|扣點失敗/)).toBeNull()
+  expect(screen.getByText('舊內容')).toBeTruthy()
 })

@@ -4,12 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 
 vi.mock('./api', () => ({ askLlm: vi.fn() }))
 
-import opsYaml from '../../../ops.yaml?raw'
+import { ApiError } from '../../api'
 import * as api from './api'
-import Panel, { CAP_EST_USD, EST_USD } from './Panel'
+import Panel from './Panel'
 
-const line = opsYaml.split('\n').find((l) => l.includes('path: /llm,'))!
-const opsNum = (k: string) => line.match(new RegExp('[ ,{]' + k + ': ([0-9.]+)'))?.[1]
 
 beforeEach(() => {
   vi.mocked(api.askLlm).mockReset()
@@ -17,34 +15,24 @@ beforeEach(() => {
 afterEach(cleanup)
 
 const type = (v: string) => fireEvent.change(screen.getByRole('textbox', { name: /要問的內容/ }), { target: { value: v } })
-const open = () => fireEvent.click(screen.getByRole('button', { name: '送出給模型（會扣點）' }))
-const confirm = () => fireEvent.click(screen.getByRole('button', { name: '確認送出' }))
+const send = () => fireEvent.click(screen.getByRole('button', { name: '送出給模型（會扣點）' }))
 
-it('漂移守衛：金額常數與確認框都等於 ops.yaml 的 POST /llm', () => {
-  expect(EST_USD).toBe(opsNum('est_usd'))
-  expect(CAP_EST_USD).toBe(opsNum('cap_est_usd'))
-  render(<Panel locked={false} />)
-  type('你好')
-  open()
-  const text = document.body.textContent ?? ''
-  expect(text).toContain('項目 US$' + opsNum('est_usd'))
-  expect(text).toContain('預估約 US$' + opsNum('cap_est_usd'))
-})
-
-it('確認前就說明輸出上限：最多約 1000 token', () => {
+it('送出前就說明輸出上限：最多約 1000 token', () => {
   render(<Panel locked={false} />)
   expect(document.body.textContent).toContain('最多約 1000 token')
 })
 
-it('未按確認不呼叫；確認框先顯示要送出的文字', async () => {
+it('按一下就送出（扣點確認由平台負責）；頁面不寫金額，仍說明內容會送到 OpenAI', async () => {
+  // 為什麼重要：拿掉確認框後，資料送到哪裡的說明不能跟著消失
   vi.mocked(api.askLlm).mockResolvedValue('回答')
   render(<Panel locked={false} />)
+  expect(document.body.textContent).toContain('OpenAI')
   type('請問今天天氣')
-  open()
-  expect(screen.getByText(/將送出/).textContent).toContain('請問今天天氣')
-  expect(api.askLlm).not.toHaveBeenCalled()
-  confirm()
-  await waitFor(() => expect(api.askLlm).toHaveBeenCalledWith('請問今天天氣'))
+  send()
+  expect(api.askLlm).toHaveBeenCalledWith('請問今天天氣')
+  expect(screen.queryByRole('button', { name: '確認送出' })).toBeNull()
+  expect(document.body.textContent).not.toContain('US$')
+  await screen.findByText('回答')
 })
 
 it('空白或超過 4000 字停用按鈕', () => {
@@ -63,8 +51,7 @@ it('送出中再按不重送', async () => {
   vi.mocked(api.askLlm).mockReturnValue(new Promise((r) => (done = r)))
   render(<Panel locked={false} />)
   type('x')
-  open()
-  const ok = screen.getByRole('button', { name: '確認送出' })
+  const ok = screen.getByRole('button', { name: '送出給模型（會扣點）' })
   fireEvent.click(ok)
   fireEvent.click(ok)
   fireEvent.click(await screen.findByRole('button', { name: '回答中…' }))
@@ -79,8 +66,7 @@ it.each([
   vi.mocked(api.askLlm).mockRejectedValue(new Error(msg))
   render(<Panel locked={false} />)
   type('x')
-  open()
-  confirm()
+  send()
   expect((await screen.findByRole('alert')).textContent).toContain(msg)
 })
 
@@ -88,8 +74,7 @@ it('模型輸出當純文字顯示', async () => {
   vi.mocked(api.askLlm).mockResolvedValue('<img src=x onerror=alert(1)> **粗**')
   render(<Panel locked={false} />)
   type('x')
-  open()
-  confirm()
+  send()
   await screen.findByText(/<img src=x onerror=alert\(1\)>/)
   expect(document.querySelector('img')).toBeNull()
 })
@@ -100,8 +85,7 @@ it('失敗後改輸入：舊錯誤馬上消失', async () => {
   vi.mocked(api.askLlm).mockRejectedValue(new Error('模型暫時無法回答。請稍後再試。'))
   render(<Panel locked={false} />)
   type('你好')
-  open()
-  confirm()
+  send()
   await screen.findByRole('alert')
   type('你好嗎')
   expect(screen.queryByRole('alert')).toBeNull()
@@ -112,11 +96,27 @@ it('成功後改輸入：舊回答不留在新內容旁；處理中輸入框停�
   vi.mocked(api.askLlm).mockReturnValue(new Promise((r) => (done = r)) as never)
   render(<Panel locked={false} />)
   type('你好')
-  open()
-  confirm()
+  send()
   expect((screen.getByRole('textbox', { name: /要問的內容/ }) as HTMLTextAreaElement).disabled).toBe(true)
   done('舊回答內容')
   await screen.findByText('舊回答內容')
   type('你好嗎')
   expect(screen.queryByText('舊回答內容')).toBeNull()
+})
+
+// ---- 使用者在平台的確認框按了取消（或逾時）----
+
+it('charge_declined：按鈕恢復、不顯示錯誤、上一次的結果照舊', async () => {
+  // 為什麼重要：取消不是錯誤；跳紅字或清掉結果，使用者會以為壞了或已經扣點
+  vi.mocked(api.askLlm).mockResolvedValueOnce('舊回答').mockRejectedValueOnce(new ApiError('已取消，沒有扣點', 428, 'charge_declined'))
+  render(<Panel locked={false} />)
+  type('x')
+  send()
+  await screen.findByText('舊回答')
+  send()
+  await waitFor(() => expect(api.askLlm).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect((screen.getByRole('button', { name: '送出給模型（會扣點）' }) as HTMLButtonElement).disabled).toBe(false))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText(/已取消|扣點失敗/)).toBeNull()
+  expect(screen.getByText('舊回答')).toBeTruthy()
 })

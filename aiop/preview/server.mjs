@@ -70,12 +70,13 @@ const HOSTS = (port) => [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port
 // 回傳尚未 listen 的 http.Server
 export function createPreviewServer({ item, version, mode, devPort = 5171, devBase = `/vendor-pages/${item}/dev/`, distDir, gateway }) {
   const cfg = {
-    item, mode, title: item,
+    item, mode, title: item, chat: gateway?.hasChat === true,
     iframeSrc: mode === 'dev'
       ? `http://localhost:${devPort}${devBase}`
       : `/vendor-pages/${item}/${version}/index.html`, // 平台的 iframe src 帶 index.html；根路徑與結尾斜線平台回 404
   };
   const frameHtml = fs.readFileSync(path.join(HERE, 'frame.html'), 'utf8')
+    .replace('__AIOP_CHAT__', gateway?.hasChat ? '<p id="chatnote">這個項目的對話會依用量扣點</p>' : '')
     .replace('__AIOP_CFG__', JSON.stringify(cfg).replace(/</g, '\\u003c'));
   const frameJs = fs.readFileSync(path.join(HERE, 'frame.js'));
   const guardJs = fs.readFileSync(path.join(HERE, '..', 'frame-guard.mjs'));
@@ -101,7 +102,7 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
       }
       return send(res, 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify(gateway.ledger.last()));
     }
-    // 外框標題列用：目前餘額（美元；不給點數，換算屬平台內部計價）、本頁最近一次 paid 請求的結果（seq 遞增；外框載入時記下起始 seq，之後 seq 變了才顯示「本次」）
+    // 外框標題列用：目前餘額（美元；不給點數，換算屬平台內部計價）、閘道最近一次計費請求的結果（seq 遞增）。外框只用這裡的餘額；「本次」看它自己那次回應的標頭，不受別的分頁影響
     if (pathname === '/_aiop/ledger/status' && req.method === 'GET') {
       const o = req.headers.origin;
       if (o !== undefined && !HOSTS(port).some((h) => o === 'http://' + h)) {

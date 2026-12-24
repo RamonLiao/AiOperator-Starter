@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test, expect, START_BALANCE } from './fixtures/base.js'
 import { sha256, writeRandomFile, tmpDir, startThrottleProxy } from './fixtures/upload.js'
+import { chargeDialog, confirmCharge, cancelCharge, settleLines, holdConfirmed } from './fixtures/charge.js'
 
 const ITEM = 'platform_demo'
 const APP_URL = 'http://localhost:5170/'
@@ -32,7 +33,7 @@ async function gotoTab(F, name) {
   return panel(F, name)
 }
 
-// 記錄五種平台能力的送出請求（method=POST）
+// 記錄五種平台能力的送出請求（method=POST；含確認前詢問費用的那一次，最後一筆才是確認後送出的）
 function trackCap(page) {
   const reqs = []
   page.on('request', (r) => {
@@ -114,17 +115,17 @@ function jpegInfo(buf) {
   throw new Error('找不到 JPEG 尺寸')
 }
 
-// ---- 五種平台能力的操作（輸入 → 按鈕 → 確認框）----
+// ---- 五種平台能力的操作（輸入 → 按鈕 → 外框確認扣點框）----
 const CAPS = {
   fetch: {
     button: '抓取網頁（會收項目費）',
     fill: (p) => p.getByRole('textbox', { name: '網址（以 http:// 或 https:// 開頭）' }).fill('https://example.com/'),
-    confirm: /只收項目費 US\$0\.01/,
+    confirm: /會扣 1 點/,
   },
   llm: {
     button: '送出給模型（會扣點）',
     fill: (p) => p.getByRole('textbox', { name: '要問的內容' }).fill('你好'),
-    confirm: /這次會扣點數/,
+    confirm: /約扣 US\$0\.012(?!\d)/,
   },
   ocr: {
     button: '辨識文字（會扣點）',
@@ -133,7 +134,7 @@ const CAPS = {
       await p.locator('input[type=file]').setInputFiles({ name: 'small.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b64, 'base64') })
       await expect(p.getByText('圖片已準備好。')).toBeVisible()
     },
-    confirm: /這次會扣點數/,
+    confirm: /約扣 US\$\d+(\.\d+)?/,
   },
   places: {
     button: '搜尋地點（會扣點）',
@@ -141,12 +142,12 @@ const CAPS = {
       await p.getByRole('textbox', { name: '要找的地點（例如咖啡店）' }).fill('咖啡店')
       await p.getByRole('textbox', { name: /^地區/ }).fill('台北市大安區')
     },
-    confirm: /這次會扣點數/,
+    confirm: /約扣 US\$\d+(\.\d+)?/,
   },
   search: {
     button: '搜尋（會扣點）',
     fill: (p) => p.getByRole('textbox', { name: '搜尋關鍵字' }).fill('咖啡'),
-    confirm: /這次會扣點數/,
+    confirm: /約扣 US\$0\.015(?!\d)/,
   },
 }
 
@@ -317,72 +318,62 @@ test.describe('M 平台能力示範（platform_demo 完整版）', () => {
   })
 
   test.describe('M2 平台能力（扣點）', () => {
+    let srv
     test.beforeEach(async ({ app }) => {
-      await app.start('preview', ITEM)
+      srv = await app.start('preview', ITEM)
     })
     const caps = Object.keys(CAPS)
 
-    test('M2-1 五種能力各按一次送出：先出現確認框並寫明扣點；確認前沒有請求、餘額不變', async ({ page }) => {
-      const reqs = trackCap(page)
+    // 同一頁連續取消 3 次後就不再跳框（測案 M8-9），所以一種能力開一次新頁面
+    async function openCap(page, k) {
       const F = await openApp(page)
       const P = await gotoTab(F, '平台能力')
+      await CAPS[k].fill(P, { page })
+      await P.getByRole('button', { name: CAPS[k].button }).click()
+      await expect(chargeDialog(page)).toBeVisible()
+      return P
+    }
+
+    test('M2-1 五種能力各按一次送出：先出現外框確認扣點框並寫明費用；確認前沒有執行、餘額不變、沒有本次扣點', async ({ page }) => {
       for (const k of caps) {
-        const c = CAPS[k]
-        await c.fill(P, { page })
-        await P.getByRole('button', { name: c.button }).click()
-        await expect(P.getByRole('button', { name: '確認送出' })).toBeVisible()
-        await expect(P.getByText(c.confirm)).toBeVisible()
-        expect(reqs, `${k} 確認前不該有請求`).toHaveLength(0)
+        await openCap(page, k)
+        await expect(chargeDialog(page), k).toContainText(CAPS[k].confirm)
+        expect(settleLines(srv), `${k} 確認前不該執行`).toEqual([])
         await expect(page.getByText(START_BALANCE)).toBeVisible()
-        await P.getByRole('button', { name: '取消' }).click()
-        await expect(P.getByRole('button', { name: '確認送出' })).toHaveCount(0)
+        await expect(page.getByText(/本次扣點/)).toHaveCount(0)
+        await cancelCharge(page)
       }
     })
 
-    test('M2-2 五種能力的確認框按「取消」：確認框關閉、沒有請求、餘額不變', async ({ page }) => {
-      const reqs = trackCap(page)
-      const F = await openApp(page)
-      const P = await gotoTab(F, '平台能力')
+    test('M2-2 五種能力的確認扣點框按「取消」：框關閉、按鈕恢復可按、沒有錯誤訊息、餘額不變', async ({ page }) => {
       for (const k of caps) {
-        const c = CAPS[k]
-        await c.fill(P, { page })
-        await P.getByRole('button', { name: c.button }).click()
-        await P.getByRole('button', { name: '取消' }).click()
-        await expect(P.getByRole('button', { name: '確認送出' })).toHaveCount(0)
-        await expect(P.getByRole('button', { name: '取消' })).toHaveCount(0)
+        const P = await openCap(page, k)
+        await cancelCharge(page)
+        await expect(P.getByRole('button', { name: CAPS[k].button })).toBeEnabled()
         await expect(P.getByRole('alert')).toHaveCount(0)
-        expect(reqs, `${k} 取消後不該有請求`).toHaveLength(0)
         await expect(page.getByText(START_BALANCE)).toBeVisible()
+        expect(settleLines(srv), `${k} 取消後不該執行`).toEqual([])
       }
     })
 
-    test('M2-3 網頁搜尋確認送出時連點兩次：只送一個請求、只扣一次，出現 5 筆模擬結果', async ({ page }) => {
-      const reqs = trackCap(page)
+    test('M2-3 網頁搜尋在確認扣點框連點兩次「確認扣點」：只執行一次、只扣一次，出現 5 筆模擬結果', async ({ page }) => {
       const F = await openApp(page)
       const P = await gotoTab(F, '平台能力')
       await CAPS.search.fill(P)
       await P.getByRole('button', { name: CAPS.search.button }).click()
-      await P.getByRole('button', { name: '確認送出' }).click({ clickCount: 2 })
+      await confirmCharge(page, { clickCount: 2 })
       await expect(P.getByRole('link', { name: /^模擬搜尋結果/ })).toHaveCount(5)
       await expect(page.getByText('可用餘額 US$9.985')).toBeVisible()
-      expect(reqs).toHaveLength(1)
+      await expect.poll(() => settleLines(srv).length).toBe(1)
     })
 
     test('M2-4 網頁搜尋回應很慢時切到別的分頁再切回：仍顯示處理中；回來後只有一次結果、只扣一次', async ({ page }) => {
-      const reqs = trackCap(page)
-      let release
-      const gate = new Promise((r) => (release = r))
-      // e2e-allow: 只讓搜尋回應變慢（放行後原樣交還），不改內容
-      await page.route(CAP_RE, async (route) => {
-        const resp = await route.fetch()
-        await gate
-        await route.fulfill({ response: resp })
-      })
+      const release = await holdConfirmed(page, CAP_RE)
       const F = await openApp(page)
       const P = await gotoTab(F, '平台能力')
       await CAPS.search.fill(P)
       await P.getByRole('button', { name: CAPS.search.button }).click()
-      await P.getByRole('button', { name: '確認送出' }).click()
+      await confirmCharge(page)
       await expect(P.getByRole('status').filter({ hasText: '搜尋中…' })).toBeVisible()
       await gotoTab(F, '外部服務')
       const P2 = await gotoTab(F, '平台能力')
@@ -392,25 +383,25 @@ test.describe('M 平台能力示範（platform_demo 完整版）', () => {
       await expect(P2.getByRole('link', { name: /^模擬搜尋結果/ })).toHaveCount(5)
       await expect(P2.getByRole('status').filter({ hasText: '搜尋中…' })).toHaveCount(0)
       await expect(page.getByText('可用餘額 US$9.985')).toBeVisible()
-      expect(reqs).toHaveLength(1)
+      expect(settleLines(srv)).toHaveLength(1)
     })
 
-    test('M2-5 文字生成（沒設金鑰）確認送出：說明暫時無法使用、這次不會扣點；餘額不變', async ({ page }) => {
+    test('M2-5 文字生成（沒設金鑰）確認扣點：說明暫時無法使用、這次不會扣點；餘額不變', async ({ page }) => {
       const F = await openApp(page)
       const P = await gotoTab(F, '平台能力')
       await CAPS.llm.fill(P)
       await P.getByRole('button', { name: CAPS.llm.button }).click()
-      await P.getByRole('button', { name: '確認送出' }).click()
+      await confirmCharge(page)
       await expect(P.getByRole('alert').filter({ hasText: '暫時無法使用' })).toContainText('這次不會扣點')
       await expect(page.getByText(START_BALANCE)).toBeVisible()
     })
 
-    test('M2-6 網頁抓取輸入 http://127.0.0.1/ 並確認：說明這個網址不能抓取、不會扣點；餘額不變', async ({ page }) => {
+    test('M2-6 網頁抓取輸入 http://127.0.0.1/ 並確認扣點：說明這個網址不能抓取、不會扣點；餘額不變', async ({ page }) => {
       const F = await openApp(page)
       const P = await gotoTab(F, '平台能力')
       await P.getByRole('textbox', { name: '網址（以 http:// 或 https:// 開頭）' }).fill('http://127.0.0.1/')
       await P.getByRole('button', { name: CAPS.fetch.button }).click()
-      await P.getByRole('button', { name: '確認送出' }).click()
+      await confirmCharge(page)
       await expect(P.getByRole('alert').filter({ hasText: '這個網址不能抓取' })).toContainText('這次不會扣點')
       await expect(page.getByText(START_BALANCE)).toBeVisible()
     })
@@ -421,7 +412,7 @@ test.describe('M 平台能力示範（platform_demo 完整版）', () => {
       const url = P.getByRole('textbox', { name: '網址（以 http:// 或 https:// 開頭）' })
       await url.fill('http://127.0.0.1/')
       await P.getByRole('button', { name: CAPS.fetch.button }).click()
-      await P.getByRole('button', { name: '確認送出' }).click()
+      await confirmCharge(page)
       await expect(P.getByRole('alert').filter({ hasText: '這個網址不能抓取' })).toBeVisible()
       await url.fill('https://example.com/')
       await expect(P.getByText('這個網址不能抓取')).toHaveCount(0, { timeout: 1000 })
@@ -451,11 +442,10 @@ test.describe('M 平台能力示範（platform_demo 完整版）', () => {
       await P.locator('input[type=file]').setInputFiles({ name: 'big.jpg', mimeType: 'image/jpeg', buffer: big })
       await expect(P.getByText('圖片已準備好。')).toBeVisible()
       await P.getByRole('button', { name: CAPS.ocr.button }).click()
-      await P.getByRole('button', { name: '確認送出' }).click()
+      await confirmCharge(page)
       await expect(P.getByText(/本機模擬 OCR 結果/)).toBeVisible()
-      expect(reqs).toHaveLength(1)
-      expect(reqs[0].postDataBuffer().length).toBeLessThan(256 * 1024)
-      expect(statuses).toEqual([200])
+      for (const r of reqs) expect(r.postDataBuffer().length).toBeLessThan(256 * 1024)
+      expect(statuses.at(-1)).toBe(200)
       expect(statuses).not.toContain(413)
     })
 
@@ -469,10 +459,9 @@ test.describe('M 平台能力示範（platform_demo 完整版）', () => {
       await P.locator('input[type=file]').setInputFiles({ name: 'portrait.jpg', mimeType: 'image/jpeg', buffer: exif })
       await expect(P.getByText('圖片已準備好。')).toBeVisible()
       await P.getByRole('button', { name: CAPS.ocr.button }).click()
-      await P.getByRole('button', { name: '確認送出' }).click()
+      await confirmCharge(page)
       await expect(P.getByText(/本機模擬 OCR 結果/)).toBeVisible()
-      expect(reqs).toHaveLength(1)
-      const body = JSON.parse(reqs[0].postData())
+      const body = JSON.parse(reqs.at(-1).postData())
       const sent = jpegInfo(Buffer.from(body.b64, 'base64'))
       const swap = sent.orientation >= 5 && sent.orientation <= 8
       const shown = swap ? { width: sent.height, height: sent.width } : { width: sent.width, height: sent.height }
@@ -487,18 +476,15 @@ test.describe('M 平台能力示範（platform_demo 完整版）', () => {
       await expect(P.getByRole('button', { name: CAPS.ocr.button })).toBeDisabled()
     })
 
-    test('M2-12 文字生成填好問題：說明寫「最多約 1000 token」；確認框預估 US$0.002；按取消不扣點', async ({ page }) => {
-      const reqs = trackCap(page)
+    test('M2-12 文字生成填好問題：說明寫「最多約 1000 token」；確認扣點框寫「約扣 US$0.012」；按取消不扣點', async ({ page }) => {
       const F = await openApp(page)
       const P = await gotoTab(F, '平台能力')
       await expect(P.getByText('最多約 1000 token')).toBeVisible()
       await CAPS.llm.fill(P)
       await P.getByRole('button', { name: CAPS.llm.button }).click()
-      await expect(P.getByRole('button', { name: '確認送出' })).toBeVisible()
-      await expect(P.getByText(/預估約 US\$0\.002/)).toBeVisible()
-      await P.getByRole('button', { name: '取消' }).click()
-      await expect(P.getByRole('button', { name: '確認送出' })).toHaveCount(0)
-      expect(reqs).toHaveLength(0)
+      await expect(chargeDialog(page)).toContainText('約扣 US$0.012')
+      await cancelCharge(page)
+      expect(settleLines(srv)).toEqual([])
       await expect(page.getByText(START_BALANCE)).toBeVisible()
     })
   })

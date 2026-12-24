@@ -1,43 +1,53 @@
-import type { ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ApiError, call, postJson } from '../api'
-import { ConfirmAction } from './ui'
 
-// 會扣點的動作（平台能力）：確認框一律寫「內容＋金額」，金額只用 ops.yaml 上的 US$ 數字，不寫換算比例。
-// estUsd＝項目費、capEstUsd＝平台能力的預估金額；沒有 capEstUsd（例如 fetch）＝這個能力本身不收費。
-// 呼叫端要把金額常數寫成 ops.yaml 的同一個值，各面板的測試有漂移守衛。
+// 會扣點的動作：按一下就送出。扣點確認框與點數由平台的外框顯示，項目不寫點數或金額、不自己再問一次
+//（自己再做一個，使用者會連按兩個框）。寫入外部前的內容確認是另一回事，仍用 lib/ui 的 ConfirmAction。
 export function PaidAction({
   label,
   busyLabel,
-  estUsd,
-  capEstUsd,
-  detail,
   disabled,
-  onConfirm,
+  onRun,
 }: {
   label: string
   busyLabel: string
-  estUsd: string
-  capEstUsd?: string
-  detail?: ReactNode
   disabled: boolean
-  onConfirm: () => void | Promise<void>
+  onRun: () => void | Promise<void>
 }) {
-  const cost = capEstUsd
-    ? `這次會扣點數：項目 US$${estUsd}＋平台能力依實際用量（預估約 US$${capEstUsd}），確定要送出嗎？`
-    : `這個能力本身不收費，只收項目費 US$${estUsd}，確定要送出嗎？`
+  const [busy, setBusy] = useState(false)
+  const alive = useRef(true)
+  const button = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
+  // 送出中按鈕停用會失焦；結束後還給它（面板被切走就不搶），鍵盤使用者不必重頭 Tab
+  useLayoutEffect(() => {
+    if (busy || !restoreFocus.current) return
+    restoreFocus.current = false
+    const b = button.current
+    if (b && !b.closest('[hidden]') && document.activeElement === document.body) b.focus()
+  }, [busy])
+
+  async function click() {
+    restoreFocus.current = true
+    setBusy(true)
+    try {
+      await onRun()
+    } finally {
+      if (alive.current) setBusy(false)
+    }
+  }
+
   return (
-    <ConfirmAction
-      label={label}
-      busyLabel={busyLabel}
-      disabled={disabled}
-      onConfirm={onConfirm}
-      summary={
-        <div className="space-y-1">
-          {detail && <div className="break-words">{detail}</div>}
-          <p>{cost}</p>
-        </div>
-      }
-    />
+    <button ref={button} className="rounded-md bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50" disabled={disabled || busy} onClick={click}>
+      {busy ? busyLabel : label}
+    </button>
   )
 }
 
@@ -58,6 +68,8 @@ const PROXY_FAIL = '服務暫時無法使用，這次可能已扣少量點數。
 // 後端自己的錯誤（字串 detail）已帶這個說明，原樣用；閘道與代理產生的錯誤補上同樣的區分。
 function paidError(e: unknown, free: boolean): unknown {
   if (!(e instanceof ApiError)) return e
+  // 平台外框說結果不明（確認後沒收到完整回應）：可能已執行並扣點，說明原樣顯示，不可改成「不會扣點」
+  if (e.reason === 'result_unknown') return e
   if (free && (e.status === 0 || e.reason === 'frame_fetch_failed')) return new ApiError(FREE_NO_REPLY, e.status, e.reason)
   if (free && e.status === 504) return new ApiError(FREE_TIMEOUT, 504)
   if (free && e.status === 502 && !/扣/.test(e.message)) return new ApiError(FREE_PROXY_FAIL, 502, e.reason)

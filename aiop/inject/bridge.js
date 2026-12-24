@@ -74,14 +74,18 @@
       entry.reject = reject;
     });
     pending.set(id, entry);
+    // 頁面不再等這個請求：已送出的要告訴外框（外框關掉確認扣點框）。呼叫端都先 pending.delete，所以最多送一次
+    function tellAbort() {
+      if (entry.sent) post({ aiop: 1, type: 'fetch_abort', id: id });
+    }
     entry.timer = setTimeout(function () {
-      if (pending.delete(id)) entry.reject(new TypeError('請求逾時'));
+      if (pending.delete(id)) { tellAbort(); entry.reject(new TypeError('請求逾時')); }
     }, REQUEST_TIMEOUT_MS);
 
     var sig = req.signal;
     if (sig) {
       var onAbort = function () {
-        if (pending.delete(id)) { clearTimeout(entry.timer); entry.reject(new DOMException('The operation was aborted.', 'AbortError')); }
+        if (pending.delete(id)) { clearTimeout(entry.timer); tellAbort(); entry.reject(new DOMException('The operation was aborted.', 'AbortError')); }
       };
       if (sig.aborted) onAbort();
       else sig.addEventListener('abort', onAbort, { once: true });
@@ -102,6 +106,7 @@
         { aiop: 1, id: id, type: 'fetch', path: u.pathname + u.search, method: method, headers: headers, body: body },
         body ? [body] : []
       );
+      entry.sent = true;
     }, function (e) {
       if (pending.delete(id)) { clearTimeout(entry.timer); entry.reject(e); }
     });

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /chat 請求",
+  "description": "message 與 confirm 二選一。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "history": {
+      "type": "array",
+      "maxItems": 200,
+      "items": { "type": "object" },
+      "description": "上一次回應的 history，原樣帶回；新對話給空陣列",
+      "examples": [[]]
+    },
+    "message": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "使用者說的話", "examples": ["幫我記下週三要開會"] },
+    "confirm": { "type": "boolean", "description": "對等待中的寫入動作按「確認」（true）或「取消」（false）", "examples": [true] }
+  }
+}

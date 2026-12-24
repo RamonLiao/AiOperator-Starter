@@ -1,7 +1,8 @@
 // llm／ocr provider：用廠商自己的 OPENAI_API_KEY 打 Responses API（行為對齊平台：上游前語意檢查、錯誤對照、成本照 usage）。
 // 沒有 key：llm 回 503 unavailable；ocr 回模擬頁（照圖片張數）。
 import { CapError } from '../cap-router.mjs';
-import { estimateLlmUsd } from '../ledger.mjs';
+import { estimateLlmUsd, llmInputChars } from '../ledger.mjs';
+import { isExtendedLlm } from '../llm-validate.mjs';
 import { classifyNetError, cpLen, postJson, unavailable, withTimeout } from './net.mjs';
 import { checkImage, decodeB64, precheckB64 } from './image.mjs';
 
@@ -53,6 +54,36 @@ function outputText(json) {
   return t;
 }
 
+// 模型輸出 → 可原樣放回下一輪 input 的項目；未知型別與欄位不外流（規則同平台）
+const PUBLIC_KEYS = {
+  message: ['type', 'id', 'role', 'status', 'phase', 'content'],
+  function_call: ['type', 'id', 'call_id', 'name', 'arguments', 'status'],
+  reasoning: ['type', 'id', 'summary', 'encrypted_content', 'status'],
+};
+const PUBLIC_PARTS = { output_text: ['type', 'text'], refusal: ['type', 'refusal'] };
+const pick = (src, keys) => Object.fromEntries(keys.filter((k) => src[k] !== undefined && src[k] !== null).map((k) => [k, src[k]]));
+
+function publicOutput(json) {
+  const out = [];
+  for (const item of Array.isArray(json?.output) ? json.output : []) {
+    const keys = item && Object.hasOwn(PUBLIC_KEYS, item.type) ? PUBLIC_KEYS[item.type] : null;
+    if (!keys || (item.type === 'reasoning' && !item.encrypted_content)) continue; // 給出去的一定要收得回來
+    const d = pick(item, keys);
+    if (d.type === 'message') {
+      d.content = (Array.isArray(d.content) ? d.content : [])
+        .filter((p) => p && Object.hasOwn(PUBLIC_PARTS, p.type)).map((p) => pick(p, PUBLIC_PARTS[p.type]));
+    } else if (d.type === 'reasoning') {
+      d.summary = (Array.isArray(d.summary) ? d.summary : []).map((x) => ({ type: 'summary_text', text: x?.text ?? '' }));
+    }
+    out.push(d);
+  }
+  return out;
+}
+
+const publicExtras = (json) => ({
+  output: publicOutput(json), status: json?.status || 'completed', incomplete_reason: json?.incomplete_details?.reason ?? null,
+});
+
 // 平台 _llm_error 的對照：400→bad_request；401／403／404→unavailable（金鑰／模型設定問題）；其餘 502
 function statusToError(status) {
   if (status === 400) return new CapError(400, 'bad_request');
@@ -67,9 +98,12 @@ export function createLlmProvider({ caps, env, fetchImpl, log, timeoutMs }) {
     if (!caps.llm.models.includes(model)) throw new CapError(400, 'model_not_allowed');
     const price = caps.prices.llm[model];
     if (!price) throw unavailable(); // 無單價：不打上游
-    if (cpLen(body.input) + cpLen(body.instructions) > caps.llm.max_input_chars) throw new CapError(400, 'input_too_long');
+    const extended = isExtendedLlm(body);
+    const tooLong = extended ? llmInputChars(body) > caps.llm.tools_max_input_chars
+      : cpLen(body.input) + cpLen(body.instructions) > caps.llm.max_input_chars;
+    if (tooLong) throw new CapError(400, 'input_too_long');
     if (!env.OPENAI_API_KEY) {
-      log('llm 沒有金鑰：把 OPENAI_API_KEY 填進 cap.local.env 才能使用 /cap/llm（本機不提供假資料）');
+      log('llm 沒有金鑰：把 OPENAI_API_KEY 填進 cap.local.env 才能使用 llm 能力（本機不提供假資料）');
       throw unavailable();
     }
     const cap = caps.llm.max_output_tokens;
@@ -80,6 +114,12 @@ export function createLlmProvider({ caps, env, fetchImpl, log, timeoutMs }) {
     if (body.instructions !== undefined && body.instructions !== null) req.instructions = body.instructions;
     if (body.json_schema !== undefined && body.json_schema !== null) {
       req.text = { format: { type: 'json_schema', name: 'output', schema: body.json_schema, strict: false } };
+    }
+    if (extended) req.include = ['reasoning.encrypted_content']; // 不保存對話時，下一輪要靠它帶回推理狀態
+    if (body.tools !== undefined) {
+      req.tools = body.tools;
+      req.tool_choice = body.tool_choice ?? 'auto';
+      req.parallel_tool_calls = body.parallel_tool_calls !== false;
     }
     const t = withTimeout(signal, timeoutMs);
     let r;
@@ -96,12 +136,13 @@ export function createLlmProvider({ caps, env, fetchImpl, log, timeoutMs }) {
     const u = usageOf(r.json);
     const text = outputText(r.json);
     const respModel = typeof r.json?.model === 'string' ? r.json.model : model;
+    const extras = extended ? publicExtras(r.json) : {};
     if (!u) { // 上游 200 但沒有 usage：不知道花多少，整個付費請求結算時 503、不扣點（同平台語意）
-      return { result: { output_text: text, usage: { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0 }, model: respModel }, costUsd: 0, problem: 'usage_missing' };
+      return { result: { output_text: text, usage: { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0 }, model: respModel, ...extras }, costUsd: 0, problem: 'usage_missing' };
     }
     const priced = pricedModel(caps, respModel, model);
     charge(priced ? costOf(caps.prices.llm[priced], u) : 0); // charge 之後同步 return（不再 await）
-    return { result: { output_text: text, usage: { input_tokens: u.inp, output_tokens: u.out, reasoning_tokens: u.reasoning }, model: respModel }, costUsd: 0 };
+    return { result: { output_text: text, usage: { input_tokens: u.inp, output_tokens: u.out, reasoning_tokens: u.reasoning }, model: respModel, ...extras }, costUsd: 0 };
   };
 }
 

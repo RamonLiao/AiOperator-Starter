@@ -4,11 +4,6 @@ import { PaidAction } from '../../lib/paid'
 import { isHttpUrl } from '../../lib/safe'
 import { searchWeb, type Hit } from './api'
 
-// 預估金額常數：來源是 ../../../ops.yaml 的 POST /search（est_usd＝項目費、cap_est_usd＝平台能力的預估金額）。
-// 前端讀不到 ops.yaml，所以寫成常數；Panel.test.tsx 的漂移守衛會在兩邊不一致時失敗。
-export const EST_USD = '0.01'
-export const CAP_EST_USD = '0.005'
-
 const LIMIT = 200
 
 export default function Panel({ locked }: { locked: boolean }) {
@@ -26,15 +21,17 @@ export default function Panel({ locked }: { locked: boolean }) {
     task.clear()
   }
 
-  async function onConfirm() {
-    setHits(null)
+  async function send() {
     const r = await task.run(() => searchWeb(query))
     if (r) setHits(r.value)
   }
 
+  // 送出時不清上一次的結果（在平台框按取消要回到原畫面），處理中與失敗時先不顯示
+  const shown = task.busy || task.error ? null : hits
+
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">用平台的網頁搜尋找資料（最多 5 筆）。搜尋會扣點，確認後才會送出。</p>
+      <p className="text-sm text-muted-foreground">用平台的網頁搜尋找資料（最多 5 筆），關鍵字會送到 Brave 搜尋。搜尋會扣點。</p>
       <label htmlFor={id} className="block text-sm">搜尋關鍵字</label>
       <input
         id={id}
@@ -50,18 +47,15 @@ export default function Panel({ locked }: { locked: boolean }) {
       <PaidAction
         label="搜尋（會扣點）"
         busyLabel="搜尋中…"
-        estUsd={EST_USD}
-        capEstUsd={CAP_EST_USD}
-        detail={<>將搜尋：{query}（送到 Brave 搜尋）</>}
         disabled={locked || invalid || task.busy}
-        onConfirm={onConfirm}
+        onRun={send}
       />
       {task.busy && <Busy label="搜尋中…" />}
       {task.error && <ErrorText>{task.error}</ErrorText>}
-      {hits && hits.length === 0 && <p role="status" className="text-sm">沒有找到結果。請換個關鍵字再試。</p>}
-      {hits && hits.length > 0 && (
+      {shown && shown.length === 0 && <p role="status" className="text-sm">沒有找到結果。請換個關鍵字再試。</p>}
+      {shown && shown.length > 0 && (
         <ul className="space-y-3">
-          {hits.map((h, i) => (
+          {shown.map((h, i) => (
             <li key={i} className="space-y-1 break-words">
               {isHttpUrl(h.url) ? (
                 <a className="font-semibold underline" href={h.url} target="_blank" rel="noreferrer noopener">
