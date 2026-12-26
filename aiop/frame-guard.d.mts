@@ -17,6 +17,8 @@ export type FrameUploadMsg = { aiop: 1; type: "upload"; id: string; name: string
 export type FrameHelloMsg = { aiop: 1; type: "hello" };
 export type FrameUploadAbortMsg = { aiop: 1; type: "upload_abort"; id: string };
 export type FrameFetchAbortMsg = { aiop: 1; type: "fetch_abort"; id: string };
+export type FrameToolConfirmMsg = { aiop: 1; type: "tool_confirm"; id: string; confirmId: string };
+export type FrameToolConfirmAbortMsg = { aiop: 1; type: "tool_confirm_abort"; id: string };
 export type ValidateFail = {
   ok: false;
   reason: string;
@@ -28,5 +30,5 @@ export function validateMessage(
   data: unknown,
   item: string,
 ):
-  | { ok: true; msg: FrameFetchMsg | FrameResizeMsg | FrameUploadMsg | FrameUploadAbortMsg | FrameHelloMsg | FrameFetchAbortMsg }
+  | { ok: true; msg: FrameFetchMsg | FrameResizeMsg | FrameUploadMsg | FrameUploadAbortMsg | FrameHelloMsg | FrameFetchAbortMsg | FrameToolConfirmMsg | FrameToolConfirmAbortMsg }
   | ValidateFail;

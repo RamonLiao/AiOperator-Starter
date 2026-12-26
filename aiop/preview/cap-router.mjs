@@ -12,16 +12,20 @@
 //     search／places／fetch＝0），已 charge 的不重複收，取消之後 provider 才 charge 的不再計。
 //   - provider 自己偵測到上游逾時（平台的 APITimeoutError）：丟 CapError(504, 'timeout', 估價)。
 //   - CapError 第 4 參數 problem：丟錯的同時標計量問題（例：ocr 上游 200 沒 usage → CapError(502,'upstream',0,'usage_missing')）。
+//   - CapError 第 5 參數 extra：併進錯誤回應的欄位（例：model_unsupported 的 feature）。
 import { kindSpec } from '../capabilities.mjs';
 import { validateBody } from './cap-validate.mjs';
-import { validateLlmBody } from './llm-validate.mjs';
-import { estimateCancelUsd, estimateLlmUsd } from './ledger.mjs';
+import { imagesOf, validateLlmBody } from './llm-validate.mjs';
+import { estimateCallUsd, estimateCancelUsd, estimateLlmUsd } from './ledger.mjs';
+import { createRefSigner, normalizeUrl, site } from './url-ref.mjs';
+import { hasPersonalData } from './query-guard.mjs';
 
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 export class CapError extends Error {
-  constructor(status, code, costUsd = 0, problem = null) {
+  constructor(status, code, costUsd = 0, problem = null, extra = null) {
     super(code);
+    this.extra = extra;
     this.status = status;
     this.code = code;
     this.costUsd = costUsd;
@@ -59,10 +63,12 @@ export function createRegistry() {
   const m = new Map();
   return {
     // allowed 給定＝對話類 write 請求：只准這幾種能力，且每次呼叫前逐次加押（沒有預扣）
-    open(requestId, { deadline, avail_usd = null, test_mid = false, allowed = null, free = false }) {
+    // who＝{ mid, staffid, item }（簽 ref 用）；userUrls＝使用者這次打的網址
+    open(requestId, { deadline, avail_usd = null, test_mid = false, allowed = null, free = false, who = null, userUrls = new Set() }) {
       const entry = {
         calls: {}, inflight: 0, spentUsd: 0, closed: false, deadline, pending: new Set(),
-        avail_usd, test_mid, requestId,
+        avail_usd, test_mid, requestId, who, userUrls,
+        refSites: new Map(), // 憑 ref 抓網頁：各網站已抓次數
         free, // 免費端點（points: 0）的請求：只准能力表標為可用的能力
         allowed: allowed === null ? null : new Set(allowed), holds: allowed !== null, reservedUsd: 0,
         problems: new Set(), // 計量問題（例：usage_missing）：非空 → 整個付費請求結算 503、不扣點
@@ -119,6 +125,41 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
     throw new Error(`capabilities.order 與路由步驟不一致：${order.join(',')}`);
   }
   const slotFor = (kind) => (kind === 'ocr' ? (slots.ocr ?? ALWAYS_SLOT) : null);
+  const refs = createRefSigner(); // 每次啟動換金鑰
+  const nowSec = () => Math.floor(now() / 1000);
+
+  // ---- 對話類 write 的資料出口限制（同平台；paid 一律不套用）----
+  // 回 { stop }＝擋下；否則 { value }＝交給 provider 的值
+  function guardOutbound(e, kind, value) {
+    const personal = { stop: [400, 'personal_data_in_query'] };
+    if (kind === 'search' && hasPersonalData(value.q, value.lang)) return personal;
+    if (kind === 'places' && hasPersonalData(value.keyword, value.location, value.custom_keyword)) return personal;
+    if (kind !== 'fetch') return { value };
+    const url = normalizeUrl(value.url);
+    const denied = { stop: [403, 'url_not_allowed'] };
+    if (url === null || e.who === null) return denied;
+    if (!e.userUrls.has(url)) { // 使用者親手貼的：不計也不限
+      if (!refs.verify(value.ref, value.url, e.who, nowSec())) return denied;
+      const key = site(url);
+      const used = e.refSites.get(key) ?? 0;
+      if (used >= caps.limits.fetch_max_per_site) return { stop: [429, 'call_limit'], extra: { scope: 'site' } }; // 只限這個網站；被擋的這次仍計入 fetch 總次數
+      e.refSites.set(key, used + 1); // 抓之前就算（失敗也計）
+    }
+    return { value: { ...value, url } }; // 拿正規化後的網址去抓
+  }
+
+  // 對話類 write：預覽給出的網址附簽章（google_maps_url 不開放抓）；url＝送來的網址
+  function withRefs(e, kind, value, result) {
+    if (e.who === null) return result;
+    const sign = (row, urlKey, refKey) => {
+      const ref = refs.issue(row[urlKey], e.who, nowSec());
+      return ref === null ? row : { ...row, [refKey]: ref };
+    };
+    if (kind === 'search') return { ...result, hits: result.hits.map((h) => sign(h, 'url', 'ref')) };
+    if (kind === 'places') return { ...result, places: result.places.map((p) => sign(p, 'website', 'website_ref')) };
+    if (kind === 'fetch') return sign({ ...result, url: value.url }, 'url', 'ref');
+    return result;
+  }
 
   // 每個步驟回 undefined＝通過；回 [status, code]＝結束
   const steps = {
@@ -135,15 +176,29 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
       c.release = release;
     },
     async body(c) {
-      c.raw = await readBody(c.req, c.spec.max_body);
+      // 超過文字上限的只可能是帶圖的 llm 請求（沒帶 Content-Length 的照文字上限）
+      const cl = c.req.headers['content-length'];
+      c.big = c.kind === 'llm' && /^\d+$/.test(cl ?? '') && Number(cl) > c.spec.max_body;
+      c.raw = await readBody(c.req, c.big ? caps.llm.image_max_body : c.spec.max_body);
       if (c.raw === null) return [413, 'body_too_large'];
     },
     schema(c) {
       // 同平台：不看 content-type，直接把 raw body 當 JSON 解析
-      let obj;
-      try { obj = JSON.parse(UTF8.decode(c.raw)); } catch { return [422, 'invalid_body']; }
+      const raw = c.raw;
       c.raw = null;
-      const v = c.kind === 'llm' ? validateLlmBody(caps, c.spec, obj) : validateBody(c.spec, obj);
+      let v = null;
+      try {
+        const obj = JSON.parse(UTF8.decode(raw));
+        v = c.kind === 'llm' ? validateLlmBody(caps, c.spec, obj) : validateBody(c.spec, obj);
+      } catch { /* 不是合法 JSON：v 維持 null */ }
+      // 大請求：扣掉圖片後仍超過文字上限、或沒有圖 → 413；解析失敗但看得出想放圖的照回 422
+      if (c.big) {
+        const images = v?.ok ? imagesOf(v.value) : null;
+        const ok = images === null ? raw.includes('input_image')
+          : images.length > 0 && raw.length - images.reduce((n, p) => n + p.b64.length, 0) <= c.spec.max_body;
+        if (!ok) return [413, 'body_too_large'];
+      }
+      if (!v) return [422, 'invalid_body'];
       if (!v.ok) return [v.status, v.error];
       c.value = v.value;
     },
@@ -184,12 +239,15 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
         if ((await ledger.dailyUsd()) >= lim) return [402, 'daily_limit'];
         if (e.holds) {
           if (e.closed) return [410, 'request_closed']; // 讀帳本期間請求已結束：押了沒人放
-          const est = estimateLlmUsd(caps, c.value); // 能開給 write 的能力只有 llm
+          const est = estimateCallUsd(caps, c.kind, c.value);
           // 以下到加押完沒有 await：上限與餘額的比較都含進行中的呼叫，並行呼叫不能一起衝過
           if (e.spentUsd + e.reservedUsd >= caps.limits.hard_usd_per_write_request) return [402, 'request_limit'];
-          if (!ledger.tryCapHold(e.requestId, e.spentUsd + e.reservedUsd + est)) return [402, 'insufficient_points'];
-          e.reservedUsd += est;
-          c.heldUsd = est;
+          if (est > caps.limits.hard_usd_per_write_request) return [402, 'request_limit']; // 單一次就超過上限
+          if (est > 0) { // 估價 0（抓網頁）：不看餘額、不押
+            if (!ledger.tryCapHold(e.requestId, e.spentUsd + e.reservedUsd + est)) return [402, 'insufficient_points'];
+            e.reservedUsd += est;
+            c.heldUsd = est;
+          }
         }
       } catch {
         return [503, 'unavailable']; // 帳本讀不到 → fail closed（同平台）；步驟迴圈會退回已預留的次數
@@ -204,6 +262,12 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
       const fn = Object.hasOwn(providers, c.kind) ? providers[c.kind] : null;
       c.attempted = true; // 次數已在 inflight 步驟預留（失敗的上游呼叫也可能已被收費，所以嘗試就算）
       if (!fn) return [503, 'unavailable'];
+      let value = c.value;
+      if (e.holds) {
+        const g = guardOutbound(e, c.kind, value);
+        if (g.stop) { c.extra = g.extra; return g.stop; }
+        value = g.value;
+      }
       const charge = (usd, estimated = false) => {
         if (Number.isFinite(usd) && usd > 0) {
           e.spentUsd += usd;
@@ -217,7 +281,7 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
       let wake;
       const ac = new AbortController();
       const providerCharge = (usd) => { if (state === 'running') charge(usd); };
-      const p = (async () => fn(c.value, { signal: ac.signal, charge: providerCharge }))();
+      const p = (async () => fn(value, { signal: ac.signal, charge: providerCharge }))();
       const tracked = p;
       const rec = {
         done: tracked,
@@ -247,13 +311,16 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
         // 上游 200 但沒給用量：paid 整筆 503 不出貨；write 會照送回應 → 以單次上限計
         if (r.problem === 'usage_missing' && e.holds) charge(estimateLlmUsd(caps, c.value), true);
         else if (r.problem) e.problems.add(r.problem);
-        c.result = r.result;
+        c.result = e.holds ? withRefs(e, c.kind, c.value, r.result) : r.result;
       } catch (er) {
         if (state === 'cancelled') return [504, 'timeout'];
         state = 'done';
         if (er instanceof CapError) {
           charge(er.costUsd, er.code === 'timeout');
           if (er.problem) e.problems.add(er.problem);
+          // write 沒有結算的 503：OCR 上游沒給用量（或為 0）→ 以單張上限計
+          if (er.problem === 'usage_missing' && e.holds && c.kind === 'ocr') charge(caps.ocr.page_cap_usd, true);
+          c.extra = er.extra;
           return [er.status, er.code];
         }
         return [502, 'upstream'];
@@ -275,7 +342,7 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
         let stop = steps[name](c);
         if (stop instanceof Promise) stop = await stop;
         if (stop && c.reserved && !c.attempted) { c.entry.calls[c.kind] -= 1; c.reserved = false; }
-        if (stop) return sendJson(res, stop[0], { error: stop[1] });
+        if (stop) return sendJson(res, stop[0], { error: stop[1], ...c.extra });
       }
       return sendJson(res, 200, c.result);
     } catch {
@@ -291,5 +358,20 @@ export function createCapRouter({ caps, tokens, registry, providers = {}, ledger
     }
   }
 
-  return { handle };
+  // GET /v1/capabilities/llm/models：不打上游，不加押、不看餘額與每日上限、不計入 llm 次數
+  function listModels(req, res) {
+    if (req.method !== 'GET') return sendJson(res, 405, { detail: 'Method Not Allowed' }, { allow: 'GET' });
+    const claims = tokens.verify(req.headers['x-aip-callback-token']);
+    if (!claims) return sendJson(res, 401, { error: 'invalid_token' });
+    const e = claims.kind === 'read' ? null : registry.get(claims.requestId);
+    if (!e || e.closed || (claims.kind === 'write' && !e.holds)) return sendJson(res, 410, { error: 'request_closed' });
+    if (e.free) return sendJson(res, 403, { error: 'paid_capability_in_free_endpoint' });
+    if (e.allowed && !e.allowed.has('llm')) return sendJson(res, 403, { error: 'capability_not_declared' });
+    if ((e.calls.llm_models ?? 0) >= caps.llm.list_call_limit) return sendJson(res, 429, { error: 'call_limit' });
+    e.calls.llm_models = (e.calls.llm_models ?? 0) + 1;
+    const models = caps.llm.models.map((id) => ({ id, ...caps.llm.model_info[id] }));
+    return sendJson(res, 200, { default: caps.llm.default_model, models });
+  }
+
+  return { handle, listModels };
 }

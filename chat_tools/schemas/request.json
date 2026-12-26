@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "POST /chat 請求",
-  "description": "message 與 confirm 二選一。",
+  "description": "message、confirm、resume 三選一；files 只能跟 message 一起。",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -12,7 +12,26 @@
       "description": "上一次回應的 history，原樣帶回；新對話給空陣列",
       "examples": [[]]
     },
-    "message": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "使用者說的話", "examples": ["幫我記下週三要開會"] },
+    "message": { "type": "string", "maxLength": 2000, "description": "使用者說的話；只附照片時可以是空字串", "examples": ["幫我記下週三要開會"] },
+    "files": {
+      "type": "array",
+      "maxItems": 5,
+      "description": "跟 message 一起附上的照片：aiop.upload 回的 file_id",
+      "items": { "type": "object", "required": ["file_id"], "properties": { "file_id": { "type": "string" }, "name": { "type": "string" } } },
+      "examples": [[{ "file_id": "00000000-0000-4000-8000-000000000000", "name": "card.jpg" }]]
+    },
+    "resume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call_id", "confirm_id"],
+      "properties": {
+        "call_id": { "type": "string" },
+        "confirm_id": { "type": "string" },
+        "lost": { "type": "boolean", "description": "上一次帶這個編號的請求沒收到回應時帶 true" }
+      },
+      "description": "平台確認框關掉後接著跑：原樣帶回上一次回應的 confirm；上次沒收到回應再加 lost",
+      "examples": [{ "call_id": "call_1", "confirm_id": "3q2-7wEXAMPLEEXAMPLEEXAMPLE00" }]
+    },
     "confirm": { "type": "boolean", "description": "對等待中的寫入動作按「確認」（true）或「取消」（false）", "examples": [true] }
   }
 }

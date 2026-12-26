@@ -1,5 +1,5 @@
-// llm 請求的驗證與整理：工具與對話項目一律白名單（內建工具、圖片、檔案、網址輸入、未知型別與欄位 → 422），
-// 語意與平台相同。其他欄位交給 cap-validate；這裡只處理 input、tools、tool_choice、parallel_tool_calls。
+// llm 請求的驗證與整理：工具與對話項目一律白名單（內建工具、檔案、網址輸入、未知型別與欄位 → 422），
+// 圖片只收使用者訊息裡的 b64。語意與平台相同。其他欄位交給 cap-validate；這裡只處理 input、tools、tool_choice、parallel_tool_calls。
 // 回傳的 value.input（清單時）與 value.tools 是「實際送上游」的樣子：null 欄位已去掉、strict 一律明寫。
 import { validateBody, coerceBool } from './cap-validate.mjs';
 
@@ -48,6 +48,7 @@ export const PART_SHAPES = {
   input_text: { type: str, text: str },
   output_text: { type: str, text: str, annotations: opt(list(obj)) },
   refusal: { type: str, refusal: str },
+  input_image: { type: str, mime: str, b64: str },
 };
 const content = (v) => (typeof v === 'string' ? v : list(tagged(PART_SHAPES))(v));
 
@@ -62,6 +63,21 @@ export const ITEM_SHAPES = {
 };
 export const TOOL_SHAPE = { type: oneOf('function'), name: null, description: opt(str), parameters: obj, strict: opt((v) => coerceBool(v) ?? FAIL) };
 
+/** 整個請求（含歷史）的圖片。 */
+export function imagesOf(value) {
+  if (!Array.isArray(value.input)) return [];
+  return value.input.flatMap((i) => (i.type === 'message' && Array.isArray(i.content) ? i.content.filter((p) => p.type === 'input_image') : []));
+}
+
+// 張數、角色、格式與單張 b64 長度（內容是否為圖片由 provider 檢查）
+function imagesAllowed(caps, value) {
+  const images = imagesOf(value);
+  if (images.length > caps.llm.max_images) return false;
+  if (value.input.some((i) => i.role === 'assistant' && Array.isArray(i.content) && i.content.some((p) => p.type === 'input_image'))) return false;
+  const limit = Math.floor((caps.llm.max_image_bytes + 2) / 3) * 4;
+  return images.every((p) => caps.llm.image_mimes.includes(p.mime) && p.b64.length >= 1 && p.b64.length <= limit);
+}
+
 /** spec＝kindSpec(caps, 'llm')。回 { ok: true, value } 或 422。 */
 export function validateLlmBody(caps, spec, body) {
   if (!isPlainObject(body)) return BAD;
@@ -71,6 +87,9 @@ export function validateLlmBody(caps, spec, body) {
   const base = validateBody({ fields }, rest);
   if (!base.ok) return base;
   const value = base.value;
+  // 沒填強度用模型的預設；明確填的照填
+  const info = caps.llm.model_info[value.model ?? caps.llm.default_model];
+  if (info && !Object.hasOwn(rest, 'effort')) value.effort = info.default_effort;
 
   const nameRe = new RegExp('^(?:' + caps.llm.tool_name_re + ')$');
   const name = (v) => (typeof v === 'string' && nameRe.test(v) ? v : FAIL);
@@ -84,6 +103,7 @@ export function validateLlmBody(caps, spec, body) {
     const items = input.map((i) => item(isPlainObject(i) && !Object.hasOwn(i, 'type') && Object.hasOwn(i, 'role') ? { type: 'message', ...i } : i));
     if (items.includes(FAIL)) return BAD;
     value.input = items;
+    if (!imagesAllowed(caps, value)) return BAD;
   }
 
   if (!absent(tools)) {

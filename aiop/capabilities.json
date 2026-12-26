@@ -9,6 +9,7 @@
   },
   "limits": {
     "max_inflight": 4,
+    "fetch_max_per_site": 3,
     "hard_usd_per_request": 5.0,
     "hard_usd_per_write_request": 0.5,
     "write_max_per_user": 2,
@@ -36,7 +37,7 @@
         [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [413, "body_too_large"], [422, "invalid_body"],
         [410, "request_closed"], [429, "call_limit"], [429, "busy"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
-        [504, "timeout"], [502, "upstream"], [503, "unavailable"]
+        [400, "personal_data_in_query"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
       ]
     },
     "places": {
@@ -56,7 +57,7 @@
         [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [413, "body_too_large"], [422, "invalid_body"],
         [410, "request_closed"], [429, "call_limit"], [429, "busy"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
-        [400, "bad_request"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
+        [400, "bad_request"], [400, "personal_data_in_query"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
       ]
     },
     "fetch": {
@@ -64,13 +65,14 @@
       "call_limit": 20,
       "free_endpoint_allowed": false,
       "fields": {
-        "url": { "type": "string", "required": true, "min_length": 1, "max_length": 2048 }
+        "url": { "type": "string", "required": true, "min_length": 1, "max_length": 2048 },
+        "ref": { "type": "string", "required": false, "max_length": 128 }
       },
       "errors": [
         [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [413, "body_too_large"], [422, "invalid_body"],
         [410, "request_closed"], [429, "call_limit"], [429, "busy"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
-        [400, "blocked_target"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
+        [400, "blocked_target"], [403, "url_not_allowed"], [504, "timeout"], [502, "upstream"], [503, "unavailable"]
       ]
     },
     "llm": {
@@ -82,7 +84,7 @@
         "input": { "type": "string|array", "required": true, "min_length": 1, "max_length": 200 },
         "instructions": { "type": "string", "required": false },
         "max_output_tokens": { "type": "integer", "required": false, "min": 16 },
-        "effort": { "type": "string", "required": false, "default": "low", "enum": ["low", "medium"] },
+        "effort": { "type": "string", "required": false, "default": "low", "enum": ["none", "low", "medium", "high"] },
         "json_schema": { "type": "object", "required": false },
         "tools": { "type": "array", "required": false, "min_length": 1, "max_length": 32 },
         "tool_choice": { "type": "string|object", "required": false },
@@ -92,7 +94,7 @@
         [401, "invalid_token"], [403, "forbidden_source"], [403, "capability_not_declared"], [403, "paid_capability_in_free_endpoint"], [413, "body_too_large"], [422, "invalid_body"],
         [410, "request_closed"], [429, "call_limit"], [429, "busy"],
         [402, "insufficient_points"], [402, "request_limit"], [402, "daily_limit"],
-        [400, "model_not_allowed"], [400, "input_too_long"], [400, "bad_request"],
+        [400, "model_not_allowed"], [400, "model_unsupported"], [400, "model_retired"], [400, "input_too_long"], [400, "bad_image"], [400, "image_too_large"], [408, "body_timeout"], [400, "bad_request"],
         [504, "timeout"], [502, "upstream"], [503, "unavailable"]
       ]
     },
@@ -119,17 +121,30 @@
     }
   },
   "llm": {
-    "models": ["gpt-5.6-luna"],
-    "default_model": "gpt-5.6-luna",
-    "max_output_tokens": 4000,
+    "models": ["gpt-6-luna", "gpt-5.6-luna", "gpt-6.1-terra"],
+    "default_model": "gpt-6-luna",
+    "default_output_tokens": 4000,
+    "max_output_tokens": 16000,
     "min_output_tokens": 16,
+    "image_max_body": 29468080,
+    "max_images": 4,
+    "max_image_bytes": 5242880,
+    "image_mimes": ["image/png", "image/jpeg"],
     "max_input_chars": 60000,
     "tools_max_input_chars": 120000,
+    "max_total_chars": 240000,
     "max_tools": 32,
     "max_items": 200,
-    "tool_name_re": "[a-zA-Z0-9_-]{1,64}"
+    "tool_name_re": "[a-zA-Z0-9_-]{1,64}",
+    "list_call_limit": 5,
+    "model_info": {
+      "gpt-6-luna": {"display_name": "GPT-6 Luna", "note": "平台預設模型", "efforts": ["none", "low", "medium", "high"], "default_effort": "low", "tools": true, "json_schema": true, "images": true, "max_output_tokens": 16000, "default_output_tokens": 4000, "max_input_chars": 120000, "status": "active", "retires_on": null},
+      "gpt-5.6-luna": {"display_name": "GPT-5.6 Luna", "note": "", "efforts": ["none", "low", "medium", "high"], "default_effort": "low", "tools": true, "json_schema": true, "images": true, "max_output_tokens": 16000, "default_output_tokens": 4000, "max_input_chars": 120000, "status": "active", "retires_on": null},
+      "gpt-6.1-terra": {"display_name": "GPT-6.1 Terra", "note": "", "efforts": ["none", "low", "medium", "high"], "default_effort": "low", "tools": true, "json_schema": true, "images": true, "max_output_tokens": 16000, "default_output_tokens": 4000, "max_input_chars": 120000, "status": "active", "retires_on": null}
+    }
   },
   "ocr": {
+    "model": "gpt-5.6-luna",
     "max_images": 4,
     "max_image_bytes": 5242880,
     "mimes": ["image/png", "image/jpeg"],
@@ -137,7 +152,11 @@
     "page_cap_usd": 0.005808
   },
   "prices": {
-    "llm": { "gpt-5.6-luna": { "input_per_mtok": 0.2, "cached_per_mtok": 0.02, "output_per_mtok": 1.2 } },
+    "llm": {
+      "gpt-6-luna": { "input_per_mtok": 0.1, "cached_per_mtok": 0.01, "cache_write_per_mtok": 0.125, "output_per_mtok": 0.5, "long_over": 272000, "long_in_mult": 2.0, "long_out_mult": 1.5, "image_tokens_max": 3100 },
+      "gpt-5.6-luna": { "input_per_mtok": 0.2, "cached_per_mtok": 0.02, "cache_write_per_mtok": 0.25, "output_per_mtok": 1.2, "long_over": 272000, "long_in_mult": 2.0, "long_out_mult": 1.5, "image_tokens_max": 3100 },
+      "gpt-6.1-terra": { "input_per_mtok": 1, "cached_per_mtok": 0.05, "cache_write_per_mtok": 1.25, "output_per_mtok": 5, "long_over": 272000, "long_in_mult": 2.0, "long_out_mult": 1.5, "image_tokens_max": 3100 }
+    },
     "search_per_call": 0.005,
     "places_per_call": 0.032,
     "fetch_per_call": 0,
@@ -163,7 +182,7 @@
     "path_re": "/[A-Za-z0-9_\\-./{}:]*",
     "methods": ["GET", "POST", "PUT", "PATCH", "DELETE"],
     "kinds": ["read", "write", "paid"],
-    "write_capabilities": ["llm"],
+    "write_capabilities": ["llm", "search", "fetch", "places", "ocr"],
     "conn_kinds": ["gsheets", "gdrive", "gmail", "gcal", "line"],
     "google_conn_kinds": ["gsheets", "gdrive", "gmail", "gcal"],
     "google_hosts": ["www.googleapis.com", "sheets.googleapis.com", "gmail.googleapis.com", "forms.googleapis.com"],

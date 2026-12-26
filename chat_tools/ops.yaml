@@ -1,5 +1,5 @@
 prefix: /v1/vendor/chat_tools
 endpoints:
   # 對話：kind 是 write 並宣告 capabilities: [llm]，才能在這支端點用平台的 llm，依實際用量扣點。
-  # 這種端點只能用 llm（加上資料存放），時限 150 秒，同一位使用者同時最多 2 個請求。
+  # 這支只宣告了 llm，所以只能用 llm（加上資料存放），時限 150 秒，同一位使用者同時最多 2 個請求。
   - { method: POST, path: /chat, kind: write, capabilities: [llm] }

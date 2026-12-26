@@ -127,6 +127,8 @@ async function main(argv) {
   const a = parseArgs(argv);
   if (a.list) {
     for (const f of await loadFeatures(root)) console.log(f.id.padEnd(10) + f.tab + '／' + f.label);
+    // 寫到 stderr：標準輸出只放能力清單（一行一個代號）
+    console.error('平台工具（讀通訊錄、存名片、寄跟進信…）不在這裡挑：從 chat_tools 複製，見 README.md〈平台工具〉。');
     return;
   }
   const ids = a.with === undefined ? [] : [...new Set(a.with.split(',').map((s) => s.trim()).filter(Boolean))];

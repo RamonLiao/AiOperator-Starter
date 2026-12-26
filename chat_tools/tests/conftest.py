@@ -1,5 +1,6 @@
 """測試設定：假的平台（llm 與 KV 回呼），不打真的網路、不花點數。"""
 import json
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -35,11 +36,74 @@ class Platform:
         self.kv: dict[str, dict] = {}
         self.put_errors: list = []             # 每次 PUT 依序拿一個：None＝照常；(status, error)＝回這個錯
         self.paths: list[str] = []
+        # 假的平台工具：清單、確認單（waiting → approved／declined）、實際執行過的呼叫
+        self.tools: list[dict] = []
+        self.tickets: dict[str, dict] = {}
+        self.ran: list = []
+        self.tool_bodies: list[bytes] = []
+        self.tool_replies: list = []           # 指定下幾次 /v1/tools/call 的回應：(status, json) 或 httpx 例外
+        self.results: dict[str, dict] = {}     # 指定某工具的執行結果
+        self.files: dict = {}              # file_id → bytes，或 (標頭, httpx.AsyncByteStream)
+        self.list_reply = None             # 指定 /v1/tools 的回應：(status, json) 或 httpx 例外
+
+    def decide(self, confirm_id: str, approve: bool) -> None:
+        """使用者在平台外框按了確認或取消。"""
+        self.tickets[confirm_id]["state"] = "approved" if approve else "declined"
+
+    def _run(self, name: str) -> dict:
+        self.ran.append(name)
+        return self.results.get(name, {"ok": True, "data": {"tool": name}})
+
+    def _tool_call(self, request: httpx.Request) -> httpx.Response:
+        self.tool_bodies.append(request.read())
+        if self.tool_replies:
+            reply = self.tool_replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return httpx.Response(reply[0], json=reply[1])
+        content = request.content
+        if request.headers["content-type"].startswith("multipart/"):
+            fields = dict(re.findall(rb'name="(name|confirm_id)"\r\n\r\n([^\r]*)', content))
+            body = {k.decode(): v.decode() for k, v in fields.items()}
+        else:
+            body = json.loads(content)
+        if "confirm_id" in body:
+            t = self.tickets.get(body["confirm_id"])
+            if t is None:
+                return httpx.Response(410, json={"error": "confirm_expired", "message": "確認單過期或不存在，請重新操作"})
+            if t["state"] == "waiting":
+                return httpx.Response(409, json={"error": "not_confirmed", "message": "使用者還沒確認"})
+            if t["state"] == "declined":
+                return httpx.Response(409, json={"error": "declined", "message": "使用者取消了，沒有執行"})
+            if t["result"] is None:
+                t["result"] = self._run(t["name"])
+            return httpx.Response(200, json=t["result"])
+        tool = next(t for t in self.tools if t["name"] == body["name"])
+        if not tool["confirm"]:
+            return httpx.Response(200, json=self._run(body["name"]))
+        confirm_id = f"cid-{len(self.tickets) + 1:028d}"
+        self.tickets[confirm_id] = {"name": body["name"], "state": "waiting", "result": None}
+        return httpx.Response(200, json={"ok": False, "confirm_required": True, "confirm_id": confirm_id, "expires_in": 600})
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         self.paths.append(path)
         assert request.headers["X-Aip-Callback-Token"] == "tok-1"
+        if path == "/v1/tools":
+            if isinstance(self.list_reply, Exception):
+                raise self.list_reply
+            if self.list_reply:
+                return httpx.Response(self.list_reply[0], json=self.list_reply[1])
+            return httpx.Response(200, json={"tools": self.tools})
+        if path == "/v1/tools/call":
+            return self._tool_call(request)
+        if path == "/files/content":
+            data = self.files.get(request.url.params["file_id"])
+            if data is None:
+                return httpx.Response(404, json={"error": "not_found"})
+            if isinstance(data, tuple):
+                return httpx.Response(200, headers={"content-type": "image/jpeg", **data[0]}, stream=data[1])
+            return httpx.Response(200, content=data, headers={"content-type": "image/jpeg"})
         if path == "/v1/capabilities/llm":
             self.llm_bodies.append(json.loads(request.content))
             turn = self.turns.pop(0)
@@ -76,8 +140,31 @@ def platform(monkeypatch):
     return fake
 
 
+SCHEMAS = Path(__file__).resolve().parent.parent / "schemas"
+
+
+def check_schema(name: str, body) -> None:
+    """schemas/ 是上傳必要檔、給人照著寫的：要跟實際收送的欄位一致。沒裝 jsonschema 的環境不檢查。"""
+    try:
+        import jsonschema
+    except ImportError:
+        return
+    jsonschema.validate(body, json.loads((SCHEMAS / f"{name}.json").read_text(encoding="utf-8")))
+
+
+class CheckedClient(TestClient):
+    """每一次成功的 POST /chat 都拿實際的請求與回應對 schema。"""
+
+    def post(self, url, *args, **kwargs):
+        response = super().post(url, *args, **kwargs)
+        if url == "/chat" and response.status_code == 200:
+            check_schema("request", json.loads(response.request.content))
+            check_schema("response", response.json())
+        return response
+
+
 @pytest.fixture
 def client():
     app = FastAPI()
     app.include_router(router)
-    return TestClient(app)
+    return CheckedClient(app)

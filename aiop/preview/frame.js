@@ -139,13 +139,30 @@ export function createCharge({ showDialog, confirmMs = CHARGE_CONFIRM_MS, now = 
     // 實扣超過同意值、或結果不明：這個動作下次再問
     forget(id) { remembered.delete(id); },
     // 頁面不再等這個請求：開著的框是它的 → 算一次取消（否則項目可以反覆「跳框→中止」）
-    abort(reqId) {
+    abort(reqId, tool = false) {
+      if (tool) { if (asking?.reqId === reqId) asking.decline(); return; }
       const target = running.get(reqId);
       if (!target) return;
       target.aborted = true;
       if (asking?.reqId === reqId) asking.decline();
     },
     // hello 是項目頁自己就能送的訊息：只讓事情更嚴（開著的框算一次取消、收回不再詢問），不清取消計數
+    // ---- 平台工具確認：與扣點確認共用「一次一個框」與取消計數 ----
+    // 佔住位子（讀確認單起）；已經有框回 null。回傳的函式放掉位子，只有第一次回 true
+    claim(reqId, drop) {
+      if (asking !== null) return null;
+      const mine = { reqId, decline: drop };
+      asking = mine;
+      return () => { if (asking !== mine) return false; asking = null; return true; };
+    },
+    cancelled() { declines++; onBlocked(declines >= MAX_DECLINES); },
+    accepted(q, remember) {
+      declines = 0;
+      if (remember) remembered.set(q.id, { limit: { usd: q.usd, points: q.points }, used: 0 });
+      else remembered.delete(q.id);
+      onBlocked(false);
+    },
+    blockedAgain() { onBlocked(true); },
     hello() {
       page++;
       asking?.decline();
@@ -177,6 +194,16 @@ export async function handleMessage(event, deps) {
     return 'dropped';
   }
   const msg = v.msg;
+  if (msg.type === 'tool_confirm') {
+    // 先回 ack：頁面靠它分辨「使用者還在看」與「舊版外框不認得」
+    deps.post({ aiop: 1, type: 'tool_confirm_ack', id: msg.id }, []);
+    deps.toolConfirm(msg);
+    return 'tool_confirm';
+  }
+  if (msg.type === 'tool_confirm_abort') {
+    deps.charge.abort(msg.id, true);
+    return 'tool_confirm_abort';
+  }
   if (msg.type === 'resize') {
     deps.setHeight(msg.height);
     return 'resized';
@@ -440,6 +467,55 @@ export function createStatusView({ getStatus, showPoints, showLast, later = setT
   };
 }
 
+// 兩種確認框（扣點、平台工具）共用的防誤按。
+// 框真的畫出來（第二個 frame）再過 ARM_MS 才收確認；從開框起算會把主執行緒被佔住、還沒畫出來的時間也算進去。
+// 另外比對點擊發生的時間：卡頓時排隊的舊點擊，處理到時按鈕可能已經啟用。
+// 整個視窗失焦後回來、分頁回前景時重新起算：項目頁可開小視窗蓋住框騙使用者連按兩下，關掉後第二下會落在確認鈕上。
+// 逐 frame 看 hasFocus，不用 window 的 focus 事件：焦點從 iframe 回到外框也會觸發，項目頁一直搶焦點就永遠按不到確認。
+// 回傳清理函式（停掉逐 frame 檢查、計時器與 visibilitychange），關框時一定要呼叫
+export function armButton(button, doc, win, onAccept) {
+  let armedFrom = Infinity;
+  let raf = 0;
+  let frames = 0;
+  let away = false;
+  let last = -Infinity; // 上一次逐 frame 檢查的時間
+  let armTimer;
+  const disarm = () => {
+    win.clearTimeout(armTimer);
+    armedFrom = Infinity;
+    frames = 0;
+    button.disabled = true;
+  };
+  const tick = () => {
+    raf = win.requestAnimationFrame(tick);
+    const now = win.performance.now();
+    if (now - last > MAX_GAP_MS) disarm();
+    last = now;
+    if (!doc.hasFocus()) {
+      if (!away) { away = true; disarm(); }
+      return;
+    }
+    away = false;
+    if (frames < 2 && ++frames === 2) {
+      armedFrom = now + ARM_MS;
+      armTimer = win.setTimeout(() => { button.disabled = false; }, ARM_MS);
+    }
+  };
+  const onVisible = () => { if (doc.visibilityState === 'visible') disarm(); };
+  disarm();
+  raf = win.requestAnimationFrame(tick);
+  doc.addEventListener('visibilitychange', onVisible);
+  // 點擊可能比下一次檢查先處理到，所以按下的當下也要看焦點與「上次檢查是不是太久以前」
+  button.addEventListener('click', (e) => {
+    if (e.timeStamp >= armedFrom && doc.hasFocus() && win.performance.now() - last <= MAX_GAP_MS) onAccept();
+  });
+  return () => {
+    win.cancelAnimationFrame(raf);
+    doc.removeEventListener('visibilitychange', onVisible);
+    disarm();
+  };
+}
+
 // 確認框的 DOM（畫在外框，項目頁在沙箱裡碰不到；只放平台文字與項目名稱）。回傳關框函式。
 // 每次開一個新元素，舊按鈕跟著丟掉
 export function openChargeDialog(doc, t, { accept, decline }, win = doc.defaultView) {
@@ -468,58 +544,14 @@ export function openChargeDialog(doc, t, { accept, decline }, win = doc.defaultV
   cancel.addEventListener('click', decline);
   const ok = el('button', '確認扣點', bar);
   ok.type = 'button';
-  // 框真的畫出來（第二個 frame）再過 ARM_MS 才收確認；從開框起算會把主執行緒被佔住、還沒畫出來的時間也算進去。
-  // 另外比對點擊發生的時間：卡頓時排隊的舊點擊，處理到時按鈕可能已經啟用
-  // 整個視窗失焦後回來、分頁回前景時重新起算：項目頁可開小視窗蓋住框騙使用者連按兩下，關掉後第二下會落在確認鈕上。
-  // 逐 frame 看 hasFocus，不用 window 的 focus 事件：焦點從 iframe 回到外框也會觸發，項目頁一直搶焦點就永遠按不到確認
-  let armedFrom = Infinity;
-  let raf = 0;
-  let frames = 0;
-  let away = false;
-  let last = -Infinity; // 上一次逐 frame 檢查的時間
-  let armTimer;
-  const disarm = () => {
-    win.clearTimeout(armTimer);
-    armedFrom = Infinity;
-    frames = 0;
-    ok.disabled = true;
-  };
-  const tick = () => {
-    raf = win.requestAnimationFrame(tick);
-    const now = win.performance.now();
-    if (now - last > MAX_GAP_MS) disarm();
-    last = now;
-    if (!doc.hasFocus()) {
-      if (!away) { away = true; disarm(); }
-      return;
-    }
-    away = false;
-    if (frames < 2 && ++frames === 2) {
-      armedFrom = now + ARM_MS;
-      armTimer = win.setTimeout(() => { ok.disabled = false; }, ARM_MS);
-    }
-  };
-  const onVisible = () => { if (doc.visibilityState === 'visible') disarm(); };
-  disarm();
-  raf = win.requestAnimationFrame(tick);
-  doc.addEventListener('visibilitychange', onVisible);
-  // 點擊可能比下一次檢查先處理到，所以按下的當下也要看焦點與「上次檢查是不是太久以前」
-  ok.addEventListener('click', (e) => {
-    if (e.timeStamp >= armedFrom && doc.hasFocus() && win.performance.now() - last <= MAX_GAP_MS) accept(box.checked);
-  });
+  const stopArm = armButton(ok, doc, win, () => accept(box.checked));
   dialog.addEventListener('cancel', (e) => { e.preventDefault(); decline(); }); // Esc
   dialog.addEventListener('close', decline); // 瀏覽器強制關框（連按 Esc）也當取消
   doc.body.append(dialog);
   dialog.showModal();
   cancel.focus();
   // 先 close() 再移除：瀏覽器才會把焦點還給開框前的項目頁。close 事件此時已不算數（詢問已結束）
-  return () => {
-    win.cancelAnimationFrame(raf);
-    doc.removeEventListener('visibilitychange', onVisible);
-    disarm();
-    dialog.close();
-    dialog.remove();
-  };
+  return () => { stopArm(); dialog.close(); dialog.remove(); };
 }
 
 // 外框頁的接線；參數只給測試換掉瀏覽器的東西
@@ -563,15 +595,31 @@ export async function boot({ doc = document, win = window, load = (p) => import(
   });
   abortOnReload({ win, uploader });
 
-  const showDialog = (quote, actions) => openChargeDialog(doc, quoteText(cfg.title, quote, view.balance), actions);
+  const showDialog = (quote, actions) => openChargeDialog(doc, quoteText(cfg.displayName || cfg.title, quote, view.balance), actions);
 
   const inflight = { n: 0 };
+  const noticeEl = doc.getElementById('toolnotice');
+  const notice = (text) => { noticeEl.textContent = text; noticeEl.hidden = text === ''; };
+  let toolTimeoutText; // 工具框的逾時說明；下一次開扣點框或送出時收起
+  // 第一次用到平台工具才載入
+  const toolConfirm = async (msg) => {
+    const [{ parseView }, { handleToolConfirm, TOOL_NOTICE }] = await Promise.all([load('/_aiop/tool-view.mjs'), load('/_aiop/tool-frame.mjs')]);
+    toolTimeoutText = TOOL_NOTICE.timeout;
+    await handleToolConfirm(msg, {
+      doc, win, charge: deps.charge, parseView, arm: armButton, item: cfg.item, itemName: cfg.displayName || cfg.title, doFetch, notice,
+      post: (m) => iframe.contentWindow.postMessage(m, '*'),
+    });
+  };
   const deps = {
     charge: createCharge({ showDialog,
       onBlocked: (on) => { blockedEl.hidden = !on; },
-      onTimedOut: (on) => { timeoutEl.hidden = !on; },
+      onTimedOut: (on) => {
+        timeoutEl.hidden = !on;
+        if (noticeEl.textContent === toolTimeoutText) notice('');
+      },
       activation: () => win.navigator?.userActivation?.isActive,
     }),
+    toolConfirm: (msg) => { toolConfirm(msg).catch((e) => console.warn('平台工具確認失敗:' + (e?.name ?? 'Error'))); },
     uploader,
     get iframeWindow() { return iframe.contentWindow; },
     item: cfg.item,

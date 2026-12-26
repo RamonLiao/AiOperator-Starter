@@ -1,5 +1,5 @@
 name: chat_tools
-version: 1.0.0
+version: 1.1.0
 display_name: 記事對話小幫手
 domain: 辦公與行政
 subdomain: 文書與溝通生成
@@ -8,3 +8,5 @@ pain: 隨手想記的事要找表單填，之後又想不起來記在哪
 vendor: example-studio
 contact: dev@example.com
 shell: "1"
+# 要用平台工具的項目代號：這裡是名片通訊錄（查名片、存名片、讀名片照片…）
+platform_tools: [business_card_contacts]

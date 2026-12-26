@@ -9,6 +9,8 @@ import { createTokens } from './token.mjs';
 import { createCapRouter, createRegistry } from './cap-router.mjs';
 import { createLedger, fmtUsd, fmtCharge } from './ledger.mjs';
 import { createFilesHttp } from './files-http.mjs';
+import { userUrlsOf } from './url-ref.mjs';
+import { createToolsRouter } from './tools-router.mjs';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 // 請求標頭：除下列之外一律照轉（同平台）：cookie／authorization／host／content-length／accept-encoding、
@@ -268,10 +270,13 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   googleAllowed = caps.manifest.google_scopes_allowed, googleScopeBase = caps.manifest.google_scope_base,
   googleShortRe = caps.manifest.google_scope_short_re,
   // 檔案存放（FileStore）：給了才開檔案介面（上傳與回呼 /files…）；沒給＝同平台開關關閉，全部 404
-  files = null }) {
+  files = null,
+  // 平台工具（本機是假的）：manifest.yaml 的 platform_tools 項目代號與版本（確認單綁版本）
+  platformTools = [], version = '0.0.0' }) {
   const say = (m) => { try { log(m); } catch (e) { /* 診斷輸出不得影響請求 */ } };
   const tokens = createTokens({ now, ttlSec: caps.callback.token_ttl_sec });
   const capRouter = createCapRouter({ caps, tokens, registry, providers, ledger, now });
+  const tools = createToolsRouter({ item, version, mid, staffid, companyAdmin, platformTools, now, available: () => ledger.available(), log: say });
   const matchers = endpoints.map((ep) => ({ ep, match: pathMatcher(ep.path) }));
   // 同平台：查無、或同時命中多條 → null（404）
   const endpointFor = (method, p) => {
@@ -292,6 +297,15 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   function tagOutcome(res, o) {
     setOutcome(o);
     if (!res.headersSent && !res.destroyed) res.setHeader(OUTCOME_HEADER, JSON.stringify(lastOutcome));
+  }
+  // 這次請求裡平台工具扣的示範點數併進「本次扣點」（同平台）
+  function tagTool(req, res, points) {
+    if (!(points > 0)) return;
+    const prev = JSON.parse(res.getHeader(OUTCOME_HEADER) ?? 'null')?.last;
+    const last = { estUsd: 0, capUsd: 0, chargedUsd: 0, ...prev };
+    last.points = (last.points ?? 0) + points;
+    tagCharged(req, res, last);
+    tagOutcome(res, { type: 'settled', last });
   }
   // 實扣金額（USD）與固定點數，條件同平台：外框帶了詢問標記、大於 0 才給
   function tagCharged(req, res, last) {
@@ -333,7 +347,7 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
     return { token: googleToken };
   }
   const paidLocks = new Set(); // 進行中的 paid：鍵＝mid|staffid（同平台：以使用者為單位）
-  const capUsers = new Map(); // mid|staffid → 進行中的「write＋平台能力」請求數（不是計費鎖）
+  const capUsers = new Map(); // mid|staffid → 進行中的「write＋平台能力或平台工具」請求數（不是計費鎖）
   const scope = `${item}|${mid}|${staffid}`;
   const cScope = companyScope(item, mid);
   const up = new URL(upstream);
@@ -399,12 +413,15 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
     // 所有 /v1/vendor/* 回應（含錯誤）一律帶強制標頭；writeHead 會合併 setHeader 的值
     for (const [k, v] of Object.entries(VENDOR_FORCED_HEADERS)) res.setHeader(k, v);
     let paid = null; // paid 請求的生命週期狀態：{ key, hold, rid, settled }
-    let chat = null; // 宣告 capabilities 的 write：{ key, rid }
-    const releaseChat = () => { // 放掉這個使用者的名額（冪等）
-      if (!chat || chat.key === null) return;
-      const n = capUsers.get(chat.key) - 1;
-      if (n > 0) capUsers.set(chat.key, n); else capUsers.delete(chat.key);
-      chat.key = null;
+    let chat = null; // 宣告 capabilities 的 write：{ rid }
+    let slot = null; // 占著同時請求名額的使用者（capUsers 的鍵）
+    let toolRid = null; // 平台工具只在這次請求進行中叫得動
+    const closeTools = () => (toolRid === null ? 0 : tools.close(toolRid));
+    const releaseSlot = () => { // 放掉這個使用者的名額（冪等）
+      if (slot === null) return;
+      const n = capUsers.get(slot) - 1;
+      if (n > 0) capUsers.set(slot, n); else capUsers.delete(slot);
+      slot = null;
     };
     // 放掉鎖、預扣與登記（冪等）；已結算的不再放預扣
     const releasePaid = async () => {
@@ -468,15 +485,26 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
       headers['x-aip-company-admin'] = companyAdmin ? '1' : '0'; // 瀏覽器帶來的同名標頭不在白名單內，不會轉送
       const requestId = crypto.randomUUID();
       headers['x-aip-request-id'] = requestId;
+      toolRid = requestId;
+      tools.open(requestId, { canConfirm: ep.kind === 'write' && ep.method === 'POST' });
       let totalMs = totalTimeoutMs;
-      if (ep.kind === 'write' && ep.capabilities?.length) {
+      const usesCaps = ep.kind === 'write' && ep.capabilities?.length > 0;
+      if (usesCaps || (ep.kind === 'write' && platformTools.length > 0)) { // 同平台：叫得動平台工具的 write 用同一個名額
         const key = mid + '|' + staffid;
         const running = capUsers.get(key) ?? 0; // 檢查與累計之間沒有 await
-        if (running >= caps.limits.write_max_per_user) return json(res, 429, { detail: STILL_RUNNING_MESSAGE });
+        if (running >= caps.limits.write_max_per_user) {
+          closeTools(); // 不會轉送：剛登記的工具呼叫要收掉
+          return json(res, 429, { detail: STILL_RUNNING_MESSAGE });
+        }
         capUsers.set(key, running + 1);
-        chat = { key, rid: requestId };
+        slot = key;
+      }
+      if (usesCaps) {
+        chat = { rid: requestId };
         totalMs = Math.max(totalMs, capTotalTimeoutMs);
-        registry.open(requestId, { deadline: now() + totalMs, test_mid: testMid, allowed: ep.capabilities });
+        // 使用者這次打的網址：轉送前取出、只在這次請求有效；body 原樣轉送
+        const userUrls = ep.capabilities.includes('fetch') ? userUrlsOf(body) : new Set();
+        registry.open(requestId, { deadline: now() + totalMs, test_mid: testMid, allowed: ep.capabilities, who: { mid, staffid, item }, userUrls });
         headers['x-aip-callback-token'] = issueToken(requestId, 'write');
       } else if (paid) {
         // 預檢：預扣 est_usd＋cap_est_usd；不足 402、帳本讀寫失敗 503（fail closed），都不轉送
@@ -566,12 +594,20 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
         }
       };
       // 對話類 write：結帳後才送回應（外框收到回應就刷新餘額）；容器回錯、逾時、斷線，已花的能力費照扣
-      const settleChatAndSend = async (o) => {
-        releaseChat();
+      const settleChatAndSend = async (o, points) => {
         await settleWrite(where, chat.rid, req, res);
+        tagTool(req, res, points);
         send(o);
       };
-      const deliver = (o) => (paid ? settleAndSend(o) : chat ? settleChatAndSend(o) : send(o));
+      // 後端回應到手（或放棄）＝這次請求結束：先關掉工具呼叫再結算
+      const deliver = (o) => {
+        const points = closeTools();
+        releaseSlot();
+        if (paid) return settleAndSend(o);
+        if (chat) return settleChatAndSend(o, points);
+        if (!o.aborted && !res.destroyed) tagTool(req, res, points);
+        return send(o);
+      };
       // 同平台順序：paid 預扣與登記之後、送給後端之前；409 走閘道自己的錯誤路徑（paid 照失敗結算：不收項目費、放預扣與鎖）
       const g = googleConn(ep);
       if (g?.detail !== undefined) return deliver({ status: 409, detail: g.detail });
@@ -627,12 +663,14 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
         settled = true;
         timers.clearTimeout(timer);
         ureq.destroy();
-        if (paid || chat) deliver({ aborted: true });
+        if (paid || chat) deliver({ aborted: true }); else { closeTools(); releaseSlot(); }
       });
       ureq.end(body);
     } catch (e) {
+      closeTools();
+      releaseSlot();
       await releasePaid();
-      if (chat) { releaseChat(); await settleWrite(req.method + ' ' + req.url, chat.rid, req, res); }
+      if (chat) await settleWrite(req.method + ' ' + req.url, chat.rid, req, res);
       if (!res.headersSent) json(res, 502, { detail: UPSTREAM_MESSAGE });
     }
   }
@@ -643,11 +681,17 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
       const u = new URL(req.url, 'http://x');
       const p = u.pathname;
       // cap 路由自己驗 token（read／write token 要回 410，不是 401）
+      if (p === '/_aiop/callback/v1/capabilities/llm/models') return capRouter.listModels(req, res); // 只有新路徑
       const cm = /^\/_aiop\/callback\/(?:cap|v1\/capabilities)\/([^/]*)$/.exec(p);
       if (cm) return await capRouter.handle(req, res, cm[1]);
       // 檢查順序同平台：token → key → body 大小 → json → store
       const claims = verify(req);
       if (!claims) return err(res, 401, 'invalid_token');
+      const tm = /^\/_aiop\/callback\/v1\/tools(\/call)?$/.exec(p);
+      if (tm) {
+        if (req.method !== (tm[1] ? 'POST' : 'GET')) return err(res, 405, 'method_not_allowed');
+        return await tools.handle(req, res, claims, Boolean(tm[1]));
+      }
       if (p === '/_aiop/callback/kv') {
         if (req.method !== 'GET') return err(res, 405, 'method_not_allowed');
         const prefix = u.searchParams.get('prefix') || '';
@@ -701,7 +745,7 @@ export function createGateway({ item, upstream, kv, mid = '1', staffid = '1', co
   const hasChat = endpoints.some((e) => e.kind === 'write' && e.capabilities?.length > 0);
 
   return {
-    hasChat, handleVendor, handleCallback, handleUpload: filesHttp.upload, fileSlotsInUse: filesHttp.slotsInUse,
+    hasChat, handleVendor, handleCallback, handleUpload: filesHttp.upload, fileSlotsInUse: filesHttp.slotsInUse, tools,
     registry, tokens, ledger, outcome: () => lastOutcome,
   };
 }

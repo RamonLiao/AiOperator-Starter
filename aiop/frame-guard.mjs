@@ -7,7 +7,7 @@ export const MAX_UPLOAD = 52428800; // 50 MiB，只算檔案本身；與平台�
 export const WAF_PAD_LEN = 9000; // 上傳 body 前的墊料長度；與平台後端相同
 export const MAX_UPLOADS = 2; // 同時上傳數（與 fetch 的 MAX_INFLIGHT 分開計）
 // hello：bridge 載入時送一次，外框據此中止上一個頁面留下的上傳（同 window 的 postMessage 保序，必先於該頁任何 upload）
-export const MSG_TYPES = ['fetch', 'resize', 'upload', 'upload_abort', 'hello', 'fetch_abort'];
+export const MSG_TYPES = ['fetch', 'resize', 'upload', 'upload_abort', 'hello', 'fetch_abort', 'tool_confirm', 'tool_confirm_abort'];
 export const RESPONSE_HEADERS = ['content-type', 'content-disposition'];
 
 export const VENDOR_PAGE_HEADERS = {
@@ -18,6 +18,8 @@ export const VENDOR_PAGE_HEADERS = {
 };
 
 const ITEM_RE = /^[a-z][a-z0-9_]{2,63}$/;
+// 確認單編號：外框會拼進帶登入憑證的網址，只收 URL 安全字元
+const CONFIRM_ID_RE = /^[A-Za-z0-9_-]{22,64}$/;
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const ALLOWED_REQ_HEADERS = ['content-type', 'accept'];
 
@@ -90,8 +92,14 @@ export function validateMessage(data, item) {
 
   if (data.type === 'hello') return { ok: true, msg: { aiop: 1, type: 'hello' } };
   if (data.type === 'upload') return validateUpload(data);
+  // tool_confirm：請外框開平台工具的確認框。只帶編號；框裡的內容由外框自己向平台讀
+  if (data.type === 'tool_confirm') {
+    if (!validId(data.id)) return { ok: false, reason: 'bad_id' };
+    if (typeof data.confirmId !== 'string' || !CONFIRM_ID_RE.test(data.confirmId)) return { ok: false, reason: 'bad_confirm_id' };
+    return { ok: true, msg: { aiop: 1, type: 'tool_confirm', id: data.id, confirmId: data.confirmId } };
+  }
   // fetch_abort：bridge 不再等某個 fetch 了（頁面中止或逾時），外框據此關掉確認扣點框
-  if (data.type === 'upload_abort' || data.type === 'fetch_abort') {
+  if (data.type === 'upload_abort' || data.type === 'fetch_abort' || data.type === 'tool_confirm_abort') {
     if (!validId(data.id)) return { ok: false, reason: 'bad_id' };
     return { ok: true, msg: { aiop: 1, type: data.type, id: data.id } };
   }

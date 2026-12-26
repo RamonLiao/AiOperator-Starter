@@ -239,9 +239,76 @@
     return result;
   }
 
+  // ---- window.aiop.confirmTool：請使用者在平台外框確認一個平台工具 ----
+  // 頁面只給確認單編號、只拿得到 status；框裡的內容由平台外框自己讀取與顯示。
+  var TOOL_ACK_MS = 10000; // 舊版外框不認得這個訊息、不會回任何東西
+  var TOOL_WAIT_MS = 660000; // 要大於確認單的有效時間，外框自己到期的結果才回得來
+  var TOOL_STATUS = ['approved', 'declined', 'expired', 'busy'];
+  var confirms = new Map();
+  var confirmSeq = 0;
+
+  function takeConfirm(id) {
+    var entry = confirms.get(id);
+    if (!entry) return null;
+    confirms.delete(id);
+    clearTimeout(entry.ackTimer);
+    clearTimeout(entry.timer);
+    return entry;
+  }
+
+  // 頁面不再等了：清掉紀錄並請外框關框
+  function dropConfirm(id) {
+    var entry = takeConfirm(id);
+    if (entry) post({ aiop: 1, type: 'tool_confirm_abort', id: id });
+    return entry;
+  }
+
+  function confirmTool(confirmId) {
+    if (typeof confirmId !== 'string' || !/^[A-Za-z0-9_-]{22,64}$/.test(confirmId)) {
+      return Promise.reject(new TypeError('confirmTool 的確認編號格式不正確'));
+    }
+    var id = 't' + (++confirmSeq) + '-' + Math.random().toString(36).slice(2, 10);
+    var entry = {};
+    var result = new Promise(function (resolve, reject) { entry.resolve = resolve; entry.reject = reject; });
+    confirms.set(id, entry);
+    entry.ackTimer = setTimeout(function () {
+      var e = dropConfirm(id);
+      if (e) e.reject(new TypeError('外框不支援確認，請重新整理平台頁面'));
+    }, TOOL_ACK_MS);
+    entry.timer = setTimeout(function () {
+      var e = dropConfirm(id);
+      if (e) e.resolve({ status: 'expired' });
+    }, TOOL_WAIT_MS);
+    post({ aiop: 1, type: 'tool_confirm', id: id, confirmId: confirmId });
+    return result;
+  }
+
+  window.addEventListener('message', function (ev) {
+    if (ev.source !== window.parent) return;
+    var d = ev.data;
+    if (!d || typeof d !== 'object' || d.aiop !== 1) return;
+    if (d.type === 'tool_confirm_ack') {
+      var waiting = confirms.get(d.id);
+      if (waiting) clearTimeout(waiting.ackTimer);
+    } else if (d.type === 'tool_confirm_result') {
+      var entry = takeConfirm(d.id);
+      if (!entry) return;
+      if (TOOL_STATUS.indexOf(d.status) >= 0) entry.resolve({ status: d.status });
+      else entry.reject(new TypeError('外框回應格式錯誤'));
+    }
+  });
+
+  window.addEventListener('pagehide', function () {
+    Array.from(confirms.keys()).forEach(function (id) {
+      var e = dropConfirm(id);
+      if (e) e.resolve({ status: 'expired' });
+    });
+  });
+
   // 不覆蓋既有的 window.aiop（其他能力共用這個物件）
   var aiop = window.aiop && typeof window.aiop === 'object' ? window.aiop : (window.aiop = {});
   aiop.upload = upload;
+  aiop.confirmTool = confirmTool;
 
   // 載入時先告訴外框「新頁面來了」：外框據此中止上一個頁面留下的上傳。放在所有 listener 安裝之後、
   // 頁面程式之前（本檔在 <head> 最前面）；同一個 window 的 postMessage 保序，所以 hello 必先於本頁任何 upload。

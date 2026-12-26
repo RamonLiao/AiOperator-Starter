@@ -564,6 +564,43 @@ export function readManifestFields(dir) {
   } catch (e) { throw new Error(e.message.replace(/^ops\.yaml /, 'manifest.yaml ')); }
 }
 
+// ---------- manifest.yaml 的 platform_tools（要用哪些項目的平台工具；規則同平台上架檢查）----------
+const MAX_PLATFORM_ITEMS = 10;
+
+// 回傳 { ok: true, items } 或 { ok: false, field, message }。catalog＝platform-tools.json
+export function readPlatformTools(dir, catalog) {
+  const bad = (field, message) => ({ ok: false, field, message });
+  let text;
+  try { text = fs.readFileSync(path.join(dir, 'manifest.yaml'), 'utf8'); } catch (e) { return { ok: true, items: [] }; }
+  let value;
+  try {
+    const rows = docRows(text);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (r.indent !== 0 || r.text.startsWith('- ')) continue;
+      const kv = parseKey(r.text);
+      if (!kv) continue;
+      const nested = [];
+      for (let j = i + 1; j < rows.length && (rows[j].indent > 0 || rows[j].text.startsWith('- ')); j++) nested.push(rows[j]);
+      if (kv[0] === 'agent' && (/\buses\b/.test(kv[1]) || nested.some((x) => parseKey(x.text)?.[0] === 'uses'))) {
+        return bad('agent.uses', 'agent.uses 已改名，請改用頂層的 platform_tools: [項目代號]');
+      }
+      if (kv[0] !== 'platform_tools') continue;
+      if (kv[1].trim() !== '') value = scalar(kv[1], r.ln);
+      else value = nested.length ? nested.map((x) => (x.text.startsWith('- ') ? scalar(x.text.slice(2), x.ln) : {})) : null;
+    }
+  } catch (e) { throw new Error(e.message.replace(/^ops\.yaml /, 'manifest.yaml ')); }
+  if (value === undefined || value === null) return { ok: true, items: [] };
+  const open = Object.keys(catalog.items).filter((k) => catalog.items[k].tools.length).join('、');
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_PLATFORM_ITEMS || !value.every((x) => typeof x === 'string')) {
+    return bad('platform_tools', '必須是 1 到 ' + MAX_PLATFORM_ITEMS + ' 個項目代號的清單,可用:' + open);
+  }
+  if (new Set(value).size !== value.length) return bad('platform_tools', '項目代號不可重複');
+  const unknown = value.filter((x) => !Object.hasOwn(catalog.items, x) || !catalog.items[x].tools.length);
+  if (unknown.length) return bad('platform_tools', '沒有開放工具的代號:' + unknown.slice(0, 5).join('、') + ';可用:' + open);
+  return { ok: true, items: value };
+}
+
 const cpLen = (s) => Array.from(s).length;
 
 // 回傳 { ok: true } 或 { ok: false, field, message }；順序與訊息同平台的 manifest 檢查

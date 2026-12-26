@@ -82,6 +82,11 @@ NO_CHARGE = [
     (422, "invalid_body", 502),
     (410, "request_closed", 502),
     (400, "model_not_allowed", 502),
+    (400, "model_unsupported", 502),
+    (400, "model_retired", 502),
+    (400, "image_too_large", 400),
+    (403, "url_not_allowed", 403),
+    (400, "personal_data_in_query", 400),
 ]
 MAYBE_CHARGED = [
     (502, "upstream", 502),

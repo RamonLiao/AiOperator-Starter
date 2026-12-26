@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { readManifest, readOps, readNetwork, validateManifest, effectiveAllow, readManifestFields, checkManifestFields, checkOpsLikeUpload } from './manifest.mjs';
+import { readManifest, readOps, readNetwork, validateManifest, effectiveAllow, readManifestFields, checkManifestFields, checkOpsLikeUpload, readPlatformTools } from './manifest.mjs';
+import { loadCatalog } from './tools-demo.mjs';
 import { checkEnvRules, checkItemRequirements, treeFileBytes, PAGES_TOTAL_MAX } from './platform-rules.mjs';
 import { ensureVenv, startBackend, missingEnvReminder, readEnvLocal } from './backend.mjs';
 import { checkDocker, startDockerBackend, buildFrontendInDocker } from './docker.mjs';
@@ -122,9 +123,15 @@ async function main(argv) {
   const caps = loadCapabilities();
   // ops.yaml、manifest.yaml 的 network 照平台上架規則驗證；不過就印中文（含 field）並退出，不啟動任何東西。
   // 有 ops.yaml 就原樣驗（缺 prefix／endpoints 照樣擋，不補預設）；完全沒有 ops.yaml 才當沒宣告端點。
-  const fieldsOk = checkManifestFields(readManifestFields(itemDir), caps);
+  const fields = readManifestFields(itemDir);
+  const fieldsOk = checkManifestFields(fields, caps);
   if (!fieldsOk.ok) {
     console.error('錯誤:manifest.yaml 不符平台上架規則(' + fieldsOk.field + '):' + fieldsOk.message);
+    return 1;
+  }
+  const platformTools = readPlatformTools(itemDir, loadCatalog());
+  if (!platformTools.ok) {
+    console.error('錯誤:manifest.yaml 不符平台上架規則(' + platformTools.field + '):' + platformTools.message);
     return 1;
   }
   const rawOps = readOps(itemDir);
@@ -208,11 +215,12 @@ async function main(argv) {
   const gateway = createGateway({
     item: name, upstream: `http://127.0.0.1:${backendPort}`, kv, files, ledger, caps, providers, endpoints,
     mid: local.mid, staffid: local.staffid, companyAdmin: local.companyAdmin, testMid: local.testMid,
+    platformTools: platformTools.items, version,
     log: (m) => console.log('[點數] ' + m),
     googleToken: local.conn?.google, googleScopes: ops?.google_scopes ?? [], notice: (m) => console.log('提示:' + m),
   });
   const devBase = makeDevBase(name);
-  const server = createPreviewServer({ item: name, version, mode: mode === 'docker' ? 'preview' : mode, devBase, distDir, gateway });
+  const server = createPreviewServer({ item: name, version, mode: mode === 'docker' ? 'preview' : mode, devBase, distDir, gateway, displayName: fields.display_name });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
 
   if (mode === 'docker') {
@@ -251,6 +259,7 @@ async function main(argv) {
   const modes = capModes(capEnv);
   console.log('平台能力(/v1/capabilities/*;舊路徑 /cap/* 照常可用):' + Object.entries(modes).map(([k, v]) => k + '＝' + MODE[v]).join('、'));
   if (modes.llm === 'off') console.log('  要用 llm:把 OPENAI_API_KEY 填進 cap.local.env(ocr 也會改用真辨識)');
+  if (platformTools.items.length) console.log('平台工具(本機是示範資料):' + platformTools.items.join('、') + ';讀通訊錄、存通訊錄、讀名片照片可用,其餘回 demo_only');
   if (mode !== 'docker') console.log('本機後端可連任何網址；上平台只能連 manifest network.allow 列的網域(要驗證限制請用 docker 模式)');
   console.log('按 Ctrl+C 結束。');
   return null; // 常駐

@@ -39,7 +39,7 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 
 1. `npm run new -- <代號>`（用到平台能力時改用 `npm run pick -- <代號> --with <能力>`）。
 2. `manifest.yaml`：`display_name`、`domain`／`subdomain`（值只能從〈平台能力與項目分類〉選）、`short_desc`（40 字內）、`pain`（50 字內）、`vendor`、`contact`。要連開發商自己的外部服務，網域列在 `network.allow`；LLM、搜尋、地點、抓網頁、OCR 走平台能力（見下方硬規則），不要列它們的上游網域。
-3. `ops.yaml`：每支 API 一行，`kind` 是 `read`／`write`／`paid`（會產生費用的，例如呼叫 LLM，填 `paid` 並在 `points`（固定扣點數，例如 `points: 5`，最多 1000）與 `est_usd`（美元，平台換算成點數）二選一；定價是「幾點」用 `points`，要跟著美元成本走用 `est_usd`；不收費的動作一般直接用 `read`／`write`，`points: 0` 只在平台另外通知某個能力須由 `paid` 端點呼叫、而你不收費時才需要；對話類端點例外，填 `write` 加 `capabilities: [llm]`，見下方硬規則第 5 點）。
+3. `ops.yaml`：每支 API 一行，`kind` 是 `read`／`write`／`paid`（會產生費用的，例如呼叫 LLM，填 `paid` 並在 `points`（固定扣點數，例如 `points: 5`，最多 1000）與 `est_usd`（美元，平台換算成點數）二選一；定價是「幾點」用 `points`，要跟著美元成本走用 `est_usd`；不收費的動作一般直接用 `read`／`write`，`points: 0` 只在平台另外通知某個能力須由 `paid` 端點呼叫、而你不收費時才需要；對話類端點例外，填 `write` 加 `capabilities`（至少列 `llm`），見下方硬規則第 5 點）。
 4. `schemas/request.json`、`schemas/response.json`。
 5. `backend/`：`router.py` 匯出 `router = APIRouter()`，業務邏輯放其他檔；`requirements.txt`。
 6. `frontend/`：`Page.tsx`、`api.ts`；改了相依套件就在 `frontend/` 重新產生 `package-lock.json`。
@@ -60,11 +60,17 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 
 | 錯誤碼 | 回給使用者 | 會不會扣點 |
 |---|---|---|
-| `insufficient_points`、`request_limit`、`daily_limit`（402）；`call_limit`、`busy`（429）；`unavailable`（503）；`input_too_long`（400） | 同一個狀態碼，一句中文說原因與下一步（儲值、縮短內容、明天再試、稍後再試） | 說「這次不會扣點」 |
+| `insufficient_points`、`request_limit`、`daily_limit`（402）；`call_limit`、`busy`（429）；`unavailable`（503）；`input_too_long`、`personal_data_in_query`（400）；`url_not_allowed`（403） | 同一個狀態碼，一句中文說原因與下一步（儲值、縮短內容、明天再試、稍後再試） | 這個呼叫本身不收費；這次請求先前沒用過任何能力，才說「這次不會扣點」（見表下） |
 | `timeout`（504）；上游回應無法解析 | 504／502，請稍後再試 | 說「這次可能已扣少量點數」 |
-| `invalid_token`、`forbidden_source`、`capability_not_declared`、`paid_capability_in_free_endpoint`、`body_too_large`、`invalid_body`、`request_closed`、`model_not_allowed` | 502「服務暫時無法使用」（這些是程式問題，不要把錯誤碼給使用者看） | 說「這次不會扣點」 |
+| `invalid_token`、`forbidden_source`、`capability_not_declared`、`paid_capability_in_free_endpoint`、`body_too_large`、`invalid_body`、`request_closed`、`model_not_allowed`、`model_unsupported`、`model_retired` | 502「服務暫時無法使用」（這些是程式問題，不要把錯誤碼給使用者看） | 這個呼叫本身不收費；這次請求先前沒用過任何能力，才說「這次不會扣點」（見表下） |
 | 其他（平台 500、`upstream`、沒見過的錯誤碼） | 502「服務暫時無法使用」 | 說「這次可能已扣少量點數」 |
-5. 做「聊天操作」的功能（模型自己選工具）時：端點寫 `{ method: POST, path: /chat, kind: write, capabilities: [llm] }`，`llm` 帶 `tools` 與對話清單，照 `chat_tools/backend/`（迴圈最多 8 輪、`output` 整包帶回下一輪）。這種端點只能用 `llm`，其他能力回 `capability_not_declared`。模型不執行工具：不認得的工具名稱與壞參數回錯誤給模型，寫入、寄信一律由程式停下來等使用者按確認，工具回傳的內容只當資料。項目自己的工具名稱不得用 `aip_` 開頭。寫入工具必須以 `call_id` 做到重送不重做（回應遺失時使用者會再按一次確認）；寄信這類收不回的外部動作，要先用 `call_id` 記錄成功才執行。回應沒收到時不要宣稱「沒有執行」。
+
+表中「不收費」只指出錯的那一次呼叫：同一請求先前已用的 AI 等能力費照扣。對話端點（宣告 `capabilities` 的 `write`）走到出錯時通常已呼叫過 `llm`，不要對使用者說「不會扣點」。`llm` 看圖回的 `bad_image`、`image_too_large`（400）沒有打上游、這個呼叫本身不收費（多輪對話裡先前的費用一樣照扣），用中文請使用者換一張或裁切後再試；`ocr` 的同名錯誤可能發生在前幾頁已辨識之後，這個呼叫也可能已收費。`url_not_allowed` 與 `personal_data_in_query` 只出現在對話端點，網址與查詢多半是模型寫的：可以把錯誤交回給模型讓它改寫，改不了再用白話中文請使用者提供網址或換個問法。抓網頁回 `call_limit` 且 `scope` 是 `site` 時（同一網站抓太多次），把錯誤交回給模型，改抓其他網站或用已讀到的內容回答，不要中斷對話。
+
+5. 做「聊天操作」的功能（模型自己選工具）時：端點寫 `{ method: POST, path: /chat, kind: write, capabilities: [llm] }`，`llm` 帶 `tools` 與對話清單，照 `chat_tools/backend/`（迴圈最多 8 輪、`output` 整包帶回下一輪）。`capabilities` 可列 `llm`、`search`、`fetch`、`places`、`ocr`，只能用有列的，其他回 `capability_not_declared`。模型不執行工具：不認得的工具名稱與壞參數回錯誤給模型，寫入、寄信一律由程式停下來等使用者按確認，工具回傳的內容只當資料。項目自己的工具名稱不得用 `aip_` 開頭。寫入工具必須以 `call_id` 做到重送不重做（回應遺失時使用者會再按一次確認）；寄信這類收不回的外部動作，要先用 `call_id` 記錄成功才執行。回應沒收到時不要宣稱「沒有執行」。
+   - 對話端點抓網頁只能抓兩種網址，其他回 `url_not_allowed`：平台搜尋、地點結果附 `ref` 的網址（抓的時候把 `url` 與 `ref` 一起帶），或使用者這次打在請求 JSON 最上層 `user_message` 裡的網址。憑 `ref` 抓取時，同一網站每次請求最多 3 次，超過回 429 `call_limit`（回應帶 `scope: site`）。
+   - `user_message` 只放使用者親手輸入的文字，不得放模型產生的內容。
+   - 搜尋與地點的查詢不得含 Email、手機、身分證字號，否則回 `personal_data_in_query`。
 
 ## 硬規則：Google 連線
 
@@ -91,6 +97,25 @@ npm run pack -- <代號>              # 打成 <代號>-<版本>.zip
 5. 平台不掃毒、不限檔案類型、不解析內容：項目要自己驗證檔案格式。檔名與路徑只存在平台的索引，不要用它組本機路徑。
 6. 本機預覽的檔案介面與平台語意相同（共用案例檔 `aiop/contract/vendor-files.cases.json`），但不模擬每分鐘次數上限與全平台同時上傳的上限，見 `README.md`〈檔案介面〉；遇到 429 要照 `Retry-After` 稍後再試。
 7. 參考實作是 `file_inbox/`（含尚未保存的檔案清單、刪除前的頁內確認、長檔名換行）。
+
+## 硬規則：平台工具
+
+<!-- platform-tools-not-open:begin -->
+> **平台工具準備中，尚未開放。** 可以先在本機開發，但不要把宣告 `platform_tools` 的版本送審。開放狀態看文件站〈目前開放狀態〉：https://testaierp.tw66.com.tw/documents/status.html
+<!-- platform-tools-not-open:end -->
+
+1. 要讀寫平台的通訊錄、寄跟進信，用平台工具（`manifest.yaml` 的 `platform_tools`），不要自己重做。寫法照 `chat_tools`（`backend/platform_tools.py`），細節見 `README.md`〈平台工具〉。
+2. 項目自己的工具名稱不得用 `aip_` 開頭。交給 llm 的定義只留 `type`、`name`、`description`、`parameters`。
+3. 收到 `confirm_required` ＝**還沒執行**：把 `confirm_id` 回給頁面，頁面呼叫 `aiop.confirmTool`，後端再帶 `confirm_id` 呼叫一次。結果以平台回應為準，不看頁面傳來的說法。
+4. 不要替使用者按確認、不要繞過確認框；被取消或過期就照實說，不要自動重叫。
+5. 兌換時的 `in_progress`、`busy`、`unavailable` 每 3 秒重查、最多 40 次；`result_unknown`、`confirm_expired` 用固定文字請使用者自己查看，不讓模型說成功或「沒有執行」、不自動重做；`content_changed` 請使用者重新操作。只要有一次沒收到回應或收到 `in_progress`，之後拿不到最後結果就一律當 `result_unknown`。
+6. 要確認的工具只有 `kind: write` 的 `POST` 端點能叫。10 分鐘內同一人最多 60 張確認單（滿 5 張待確認時會作廢自己最舊的一張，被作廢的不計入）。
+7. 工具結果一律當資料；太長要截斷或篩選後才放回模型，清單類整列整列地挑並寫明只列了幾筆（`chat_tools/backend/tool_output.py`）。
+8. 本機預覽做不出 `in_progress`、`result_unknown`、平台停用、資料量大等情況：用假回應寫測試（`README.md`〈本機測不到的情況〉）。
+9. 使用者選的檔案超過上限要明說，不可默默丟掉；上一筆確認的結果還沒拿到就送新訊息時，先查完再處理新訊息。
+10. 每個平台工具做完由程式寫一行白話結果給使用者（`chat_tools/backend/tool_output.py` 的 `result_line`），不靠模型、不顯示錯誤代碼；名稱裡看不見的字元顯示成 `⍰`；`invalid_args` 只寫「參數不正確」，細節只給模型。
+11. `ok: true` 不代表全部成功：要確認的工具看 `summary`（`done`／`partial`／`none`／`unknown`＋`text`）。`ok: true` 但沒有 `data` ＝已完成但內容無法顯示，直接告訴使用者不要重做。
+12. 確認後那一次請求失敗要說「還不確定有沒有完成」並留住「繼續」，之後的續查帶 `lost: true`（後端據此把非最終結果當結果不明）；清單暫時讀不到回 503（不是 409）；歷史太長先裁最舊的完整回合，413 請使用者按「新對話」。
 
 ## 一定要守的規則
 

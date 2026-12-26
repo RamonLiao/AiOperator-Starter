@@ -33,6 +33,8 @@ _KNOWN = {
     "input_too_long": (400, "輸入的內容太長", True, "請刪減內容後再試。"),
     "bad_image": (400, "這張圖片無法辨識", True, "請改用清楚的 JPEG 或 PNG 圖片，或裁切後再試。"),
     "image_too_large": (400, "這張圖片太大", True, "請裁切圖片後再試。"),
+    "url_not_allowed": (403, "這個網址不能抓取", True, "請直接貼上要讀的完整網址（http 或 https 開頭），或先用搜尋找到它。"),
+    "personal_data_in_query": (400, "要查詢的內容含有 Email、手機號碼或身分證字號", True, "請拿掉這些個人資料後再試。"),
     "unavailable": (503, "服務暫時無法使用", True, "請稍後再試。"),
     "timeout": (504, "回應逾時", False, "請稍後再試。"),
     "upstream": (502, "服務暫時無法使用", False, "請稍後再試。"),
@@ -40,7 +42,8 @@ _KNOWN = {
 }
 
 # 確定在呼叫上游之前就被擋下的其餘代碼（驗證、請求狀態、請求內容）：沒有能力費用
-_PRE_UPSTREAM = {"forbidden_source", "body_too_large", "invalid_body", "request_closed", "model_not_allowed"}
+_PRE_UPSTREAM = {"forbidden_source", "body_too_large", "invalid_body", "request_closed", "model_not_allowed",
+                 "model_unsupported", "model_retired"}
 
 
 def _fail(kind: str, code: str) -> HTTPException:
@@ -58,7 +61,7 @@ def _fail(kind: str, code: str) -> HTTPException:
         # fetch 能力費為 0，項目費只在後端回 2xx 時收：後端回任何錯誤都一定沒扣
         sure = True
     # 「這個網址不能抓取」「這張圖片…」本身已是完整主詞；其餘冠上能力名稱
-    subject = "" if code in {"blocked_target", "bad_image", "image_too_large", "input_too_long", "insufficient_points", "request_limit", "daily_limit", "call_limit", "busy"} else label
+    subject = "" if code in {"url_not_allowed", "personal_data_in_query", "blocked_target", "bad_image", "image_too_large", "input_too_long", "insufficient_points", "request_limit", "daily_limit", "call_limit", "busy"} else label
     return HTTPException(status, f"{subject}{reason}，{NO_CHARGE if sure else MAYBE_CHARGED}。{step}")
 
 

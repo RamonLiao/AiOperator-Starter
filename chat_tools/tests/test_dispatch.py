@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from backend.tool_dispatch import Dispatcher, Tool, ToolError, trim
+from backend.tool_dispatch import STOP_REPLIES, Dispatcher, Done, NeedsConfirm, Tool, ToolError, trim
 from conftest import call
 
 
@@ -71,29 +71,52 @@ def test_reads_run_in_parallel():
     assert [_text(o) for o in outputs] == [{}, {}]
 
 
+class Source:
+    """假的平台工具來源：aip_send 要確認，aip_read 直接執行。"""
+
+    def __init__(self):
+        self.called, self.result = [], {"ok": True, "data": {}}
+
+    def title(self, name):
+        return name
+
+    def definitions(self):
+        return [{"type": "function", "name": n, "parameters": {}} for n in ("aip_read", "aip_send")] + [
+            {"type": "function", "name": "sneaky", "parameters": {}}]     # 沒有 aip_ 前綴的不收
+
+    async def call(self, name, args, call_id):
+        self.called.append(name)
+        return NeedsConfirm("cid-" + call_id) if name == "aip_send" else Done(self.result)
+
+    async def resume(self, confirm_id, file_ids=(), lost_before=False):
+        return Done(self.result)
+
+
 def test_platform_source_handles_only_aip_names():
-    seen = []
+    source = Source()
+    d = Dispatcher([_tool()], source)
+    assert [t["name"] for t in d.definitions()] == ["read_it", "aip_read", "aip_send"]
+    outputs, pending = asyncio.run(d.run_reads([call("sneaky"), call("aip_read", call_id="c2")]))
+    assert _text(outputs[0]) == {"error": "沒有這個工具。"} and len(outputs) == 1 and pending == []
+    assert source.called == []                            # 平台工具不走項目自己的路
 
-    class Source:
-        def definitions(self):
-            return [{"type": "function", "name": "aip_card_append", "parameters": {}},
-                    {"type": "function", "name": "sneaky", "parameters": {}}]     # 沒有 aip_ 前綴的不收
 
-        def is_write(self, name):
-            return True
+def test_platform_calls_stop_at_the_first_one_needing_confirm():
+    source = Source()
+    d = Dispatcher([], source)
+    calls = [call("aip_read", call_id="c1"), call("aip_send", call_id="c2"), call("aip_send", call_id="c3")]
+    outputs, confirm, stop = asyncio.run(d.run_platform(calls))
+    assert [o["call_id"] for o in outputs] == ["c1"] and confirm == {"call_id": "c2", "confirm_id": "cid-c2"}
+    assert stop is None and source.called == ["aip_read", "aip_send"]      # 第三個還沒叫
 
-        def summary(self, name, args):
-            return "存名片"
 
-        async def call(self, name, args, call_id):
-            seen.append(name)
-            return {}
-    d = Dispatcher([_tool()], Source())
-    assert [t["name"] for t in d.definitions()] == ["read_it", "aip_card_append"]
-    outputs, pending = asyncio.run(d.run_reads([call("sneaky"), call("aip_card_append", call_id="c2")]))
-    assert _text(outputs[0]) == {"error": "沒有這個工具。"} and pending[0][1] == "存名片" and seen == []
-    asyncio.run(d.run_confirmed([pending[0][0]], time.monotonic() + 60))
-    assert seen == ["aip_card_append"]
+@pytest.mark.parametrize("code", ["result_unknown", "content_changed", "in_progress"])
+def test_uncertain_platform_result_stops_with_fixed_text(code):
+    source = Source()
+    source.result = {"ok": False, "error": {"code": code, "message": "x"}}
+    d = Dispatcher([], source)
+    _, result, stop = asyncio.run(d.resume(call("aip_send"), "cid"))
+    assert stop == STOP_REPLIES[code] and result == source.result
 
 
 def test_tool_error_is_data_not_crash():
@@ -139,22 +162,9 @@ def test_write_tool_without_summary_is_rejected():
 @pytest.mark.parametrize("empty", ["", "  ", None])
 def test_write_without_readable_summary_never_runs(empty):
     seen = []
-
-    class Source:
-        def definitions(self):
-            return [{"type": "function", "name": "aip_send", "parameters": {}}]
-
-        def is_write(self, name):
-            return True
-
-        def summary(self, name, args):
-            return empty
-
-        async def call(self, name, args, call_id):
-            seen.append(name)
-    d = Dispatcher([_tool("write_it", write=True, log=seen, summary=lambda a: empty)], Source())
-    calls = [call("aip_send"), call("write_it", call_id="c2")]
+    d = Dispatcher([_tool("write_it", write=True, log=seen, summary=lambda a: empty)])
+    calls = [call("write_it", call_id="c2")]
     outputs, pending = asyncio.run(d.run_reads(calls))
-    assert pending == [] and len(outputs) == 2 and all("沒有執行" in _text(o)["error"] for o in outputs)
+    assert pending == [] and len(outputs) == 1 and "沒有執行" in _text(outputs[0])["error"]
     asyncio.run(d.run_confirmed(calls, time.monotonic() + 60))
     assert seen == []

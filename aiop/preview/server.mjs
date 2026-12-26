@@ -68,19 +68,21 @@ export function makeDevBase(item) {
 const HOSTS = (port) => [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`];
 
 // 回傳尚未 listen 的 http.Server
-export function createPreviewServer({ item, version, mode, devPort = 5171, devBase = `/vendor-pages/${item}/dev/`, distDir, gateway }) {
+export function createPreviewServer({ item, version, mode, devPort = 5171, devBase = `/vendor-pages/${item}/dev/`, distDir, gateway, displayName }) {
   const cfg = {
-    item, mode, title: item, chat: gateway?.hasChat === true,
+    item, mode, title: item, displayName: displayName || item, chat: gateway?.hasChat === true,
     iframeSrc: mode === 'dev'
       ? `http://localhost:${devPort}${devBase}`
       : `/vendor-pages/${item}/${version}/index.html`, // 平台的 iframe src 帶 index.html；根路徑與結尾斜線平台回 404
   };
   const frameHtml = fs.readFileSync(path.join(HERE, 'frame.html'), 'utf8')
     .replace('__AIOP_CHAT__', gateway?.hasChat ? '<p id="chatnote">這個項目的對話會依用量扣點</p>' : '')
-    .replace('__AIOP_CFG__', JSON.stringify(cfg).replace(/</g, '\\u003c'));
+    .replace('__AIOP_CFG__', () => JSON.stringify(cfg).replace(/</g, '\\u003c')); // 用函式：名稱裡的 $ 不當成取代樣式
   const frameJs = fs.readFileSync(path.join(HERE, 'frame.js'));
   const guardJs = fs.readFileSync(path.join(HERE, '..', 'frame-guard.mjs'));
   const uploadJs = fs.readFileSync(path.join(HERE, '..', 'upload-core.mjs'));
+  const toolViewJs = fs.readFileSync(path.join(HERE, '..', 'tool-view.mjs'));
+  const toolFrameJs = fs.readFileSync(path.join(HERE, 'tool-frame.mjs'));
   const JS = { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' };
 
   const handle = (req, res) => {
@@ -116,6 +118,17 @@ export function createPreviewServer({ item, version, mode, devPort = 5171, devBa
     if (pathname === '/_aiop/frame.js' && req.method === 'GET') return send(res, 200, JS, frameJs);
     if (pathname === '/_aiop/frame-guard.mjs' && req.method === 'GET') return send(res, 200, JS, guardJs);
     if (pathname === '/_aiop/upload-core.mjs' && req.method === 'GET') return send(res, 200, JS, uploadJs);
+    if (pathname === '/_aiop/tool-view.mjs' && req.method === 'GET') return send(res, 200, JS, toolViewJs);
+    if (pathname === '/_aiop/tool-frame.mjs' && req.method === 'GET') return send(res, 200, JS, toolFrameJs);
+    // 平台工具的確認 API：只給外框。項目頁在沙箱裡（Origin 是 null）、也帶不了自訂標頭
+    if (pathname.startsWith('/_aiop/tool-confirmations/')) {
+      const o = req.headers.origin;
+      const ours = o !== undefined && HOSTS(port).some((h) => o === 'http://' + h);
+      if (req.headers['x-aip-confirm'] !== '1' || (o !== undefined && !ours) || (req.method !== 'GET' && !ours)) {
+        return send(res, 403, { ...JSON_CT, 'cache-control': 'no-store' }, '{"detail":{"reason":"forbidden_request","message":"請從工具頁操作"}}');
+      }
+      return gateway.tools.confirm(req, res, pathname.slice('/_aiop/tool-confirmations/'.length));
+    }
     // 平台對 /v1/vendor/* 的所有回應（含錯誤）一律強制這組標頭；send() 的 writeHead 會合併 setHeader 的值
     if (pathname.startsWith('/v1/vendor/')) for (const [k, v] of Object.entries(VENDOR_FORCED_HEADERS)) res.setHeader(k, v);
     if (pathname.startsWith('/v1/vendor/' + item + '/')) {

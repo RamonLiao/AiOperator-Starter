@@ -1,8 +1,8 @@
 // llm／ocr provider：用廠商自己的 OPENAI_API_KEY 打 Responses API（行為對齊平台：上游前語意檢查、錯誤對照、成本照 usage）。
 // 沒有 key：llm 回 503 unavailable；ocr 回模擬頁（照圖片張數）。
 import { CapError } from '../cap-router.mjs';
-import { estimateLlmUsd, llmInputChars } from '../ledger.mjs';
-import { isExtendedLlm } from '../llm-validate.mjs';
+import { estimateLlmUsd, llmCostUsd, llmInputChars, llmMaxOutput } from '../ledger.mjs';
+import { imagesOf, isExtendedLlm } from '../llm-validate.mjs';
 import { classifyNetError, cpLen, postJson, unavailable, withTimeout } from './net.mjs';
 import { checkImage, decodeB64, precheckB64 } from './image.mjs';
 
@@ -29,20 +29,16 @@ function pricedModel(caps, ...cands) {
   return null;
 }
 
-/** 上游回應 → { inp, out, cached, reasoning, model }；沒有 usage 物件回 null。 */
+/** 上游回應 → { inp, out, cached, written, reasoning }；沒有 usage 物件回 null。 */
 function usageOf(json) {
   const u = json?.usage;
   if (u === null || typeof u !== 'object' || Array.isArray(u)) return null;
   return {
     inp: int(u.input_tokens ?? u.prompt_tokens), out: int(u.output_tokens ?? u.completion_tokens),
     cached: int((u.input_tokens_details ?? u.prompt_tokens_details)?.cached_tokens),
+    written: int((u.input_tokens_details ?? u.prompt_tokens_details)?.cache_write_tokens),
     reasoning: int(u.output_tokens_details?.reasoning_tokens),
   };
-}
-
-function costOf(price, u) {
-  const fresh = Math.max(u.inp - u.cached, 0);
-  return (fresh * price.input_per_mtok + u.cached * price.cached_per_mtok + u.out * price.output_per_mtok) / 1e6;
 }
 
 function outputText(json) {
@@ -91,6 +87,25 @@ function statusToError(status) {
   return new CapError(502, 'upstream');
 }
 
+// 模型沒有請求要的能力：拒絕，不降級（同平台）
+function unsupportedFeature(info, body) {
+  if (!info.images && imagesOf(body).length) return 'images';
+  if (!info.tools && body.tools !== undefined) return 'tools';
+  if (!info.json_schema && body.json_schema !== undefined && body.json_schema !== null) return 'json_schema';
+  return info.efforts.includes(body.effort) ? null : 'effort';
+}
+
+// 壞圖在花錢前就擋下：先全部做便宜檢查，再一張張解碼看格式與尺寸。
+// 與平台的差異：本機不重新編碼，圖片照原樣送出（平台會縮到長邊 2048 的 JPEG）。
+function checkImages(images) {
+  for (const p of images) precheckB64(p.b64);
+  for (const p of images) checkImage(decodeB64(p.b64), p.mime);
+}
+
+const toUpstream = (input) => (typeof input === 'string' ? input : input.map((i) => (i.type === 'message' && Array.isArray(i.content)
+  ? { ...i, content: i.content.map((p) => (p.type === 'input_image' ? { type: 'input_image', image_url: `data:${p.mime};base64,${p.b64}`, detail: 'high' } : p)) }
+  : i)));
+
 export function createLlmProvider({ caps, env, fetchImpl, log, timeoutMs }) {
   const base = (env.OPENAI_BASE_URL || DEFAULT_BASE).replace(/\/+$/, '');
   return async (body, { signal, charge }) => {
@@ -101,14 +116,16 @@ export function createLlmProvider({ caps, env, fetchImpl, log, timeoutMs }) {
     const extended = isExtendedLlm(body);
     const tooLong = extended ? llmInputChars(body) > caps.llm.tools_max_input_chars
       : cpLen(body.input) + cpLen(body.instructions) > caps.llm.max_input_chars;
-    if (tooLong) throw new CapError(400, 'input_too_long');
+    if (tooLong || llmInputChars(body) > caps.llm.max_total_chars) throw new CapError(400, 'input_too_long');
+    const feature = unsupportedFeature(caps.llm.model_info[model], body);
+    if (feature) throw new CapError(400, 'model_unsupported', 0, null, { feature });
+    checkImages(imagesOf(body));
     if (!env.OPENAI_API_KEY) {
       log('llm 沒有金鑰：把 OPENAI_API_KEY 填進 cap.local.env 才能使用 llm 能力（本機不提供假資料）');
       throw unavailable();
     }
-    const cap = caps.llm.max_output_tokens;
     const req = {
-      model, input: body.input, max_output_tokens: Math.min(body.max_output_tokens ?? cap, cap),
+      model, input: toUpstream(body.input), max_output_tokens: llmMaxOutput(caps, body),
       reasoning: { effort: body.effort }, store: false,
     };
     if (body.instructions !== undefined && body.instructions !== null) req.instructions = body.instructions;
@@ -141,7 +158,7 @@ export function createLlmProvider({ caps, env, fetchImpl, log, timeoutMs }) {
       return { result: { output_text: text, usage: { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0 }, model: respModel, ...extras }, costUsd: 0, problem: 'usage_missing' };
     }
     const priced = pricedModel(caps, respModel, model);
-    charge(priced ? costOf(caps.prices.llm[priced], u) : 0); // charge 之後同步 return（不再 await）
+    charge(priced ? llmCostUsd(caps.prices.llm[priced], u) : 0); // charge 之後同步 return（不再 await）
     return { result: { output_text: text, usage: { input_tokens: u.inp, output_tokens: u.out, reasoning_tokens: u.reasoning }, model: respModel, ...extras }, costUsd: 0 };
   };
 }
@@ -166,7 +183,7 @@ function parseLines(text) {
 export function createOcrProvider({ caps, env, fetchImpl, log, timeoutMs }) {
   const base = (env.OPENAI_BASE_URL || DEFAULT_BASE).replace(/\/+$/, '');
   const hasKey = Boolean(env.OPENAI_API_KEY);
-  const model = caps.llm.default_model;
+  const model = caps.ocr.model;
   return async (body, { signal, charge }) => {
     // 便宜檢查先做完：壞圖在花錢前就擋下（同平台：便宜檢查 → 解碼 → header）
     for (const i of body.images) precheckB64(i.b64);
@@ -208,7 +225,7 @@ export function createOcrProvider({ caps, env, fetchImpl, log, timeoutMs }) {
       const u = usageOf(r.json);
       if (!u || u.inp + u.out <= 0) throw new CapError(502, 'upstream', 0, 'usage_missing');
       const priced = pricedModel(caps, r.json?.model, model);
-      charge(priced ? costOf(caps.prices.llm[priced], u) : price ? costOf(price, u) : 0);
+      charge(priced ? llmCostUsd(caps.prices.llm[priced], u) : price ? llmCostUsd(price, u) : 0);
       const lines = parseLines(outputText(r.json));
       if (!lines) throw new CapError(502, 'upstream'); // 回應形狀異常：費用已記
       pages.push({ text: lines.join('\n') });

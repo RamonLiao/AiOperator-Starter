@@ -180,7 +180,7 @@ test.describe('H 平台能力與扣點', () => {
     const f = page.frameLocator('iframe')
     await openConfirm(page, f, srv.url)
     const dialog = chargeDialog(page)
-    await expect(dialog).toContainText('daily_note')
+    await expect(dialog).toContainText('「每日工作記事」')
     await expect(dialog).toContainText('約扣 US$0.0232，依實際用量計算，可能略有增減')
     await expect(dialog).toContainText('目前餘額 US$10')
     await expect(dialog).toContainText('沒有成功完成時不扣項目費')

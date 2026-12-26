@@ -3,6 +3,7 @@
 // 只給本機預覽；僅用 node 內建模組。
 import fs from 'node:fs';
 import path from 'node:path';
+import { imagesOf } from './llm-validate.mjs';
 
 const DEFAULT_BALANCE_USD = 10;
 const DEFAULT_TZ = 'Asia/Taipei';
@@ -79,23 +80,51 @@ function pyCompactLength(v) {
   return 2 + Math.max(keys.length - 1, 0) + keys.reduce((n, k) => n + pyCompactLength(k) + 1 + pyCompactLength(v[k]), 0);
 }
 
-/** llm 請求整個送上游的字數（保守當 token 數）；長度上限、加押、逾時照扣共用。value＝validateLlmBody 整理後的值。 */
+// 算字數用：圖片另按張數估，不算字數
+const withoutImages = (items) => items.map((i) => (i.type === 'message' && Array.isArray(i.content)
+  ? { ...i, content: i.content.filter((p) => p.type !== 'input_image') } : i));
+
+/** llm 請求整個送上游的字數（保守當 token 數，不含圖片）；長度上限、加押、逾時照扣共用。value＝validateLlmBody 整理後的值。 */
 export function llmInputChars(value) {
   const schema = value.json_schema;
   return cpLen(value.instructions) + (schema === undefined || schema === null ? 0 : pyJsonDumpsLength(schema))
-    + (typeof value.input === 'string' ? cpLen(value.input) : pyCompactLength(value.input))
+    + (typeof value.input === 'string' ? cpLen(value.input) : pyCompactLength(withoutImages(value.input)))
     + (value.tools === undefined ? 0 : pyCompactLength(value.tools));
 }
 
-/** llm 呼叫被取消或逾時時照扣的上限估價（USD）：字元數當 input tokens、max_output_tokens 當 output tokens。 */
+/** 一次模型呼叫的費用（USD），算法同平台。u＝{ inp, out, cached, written }（inp 含 cached 與 written）。 */
+export function llmCostUsd(price, u) {
+  // 快取寫入價取代輸入價（沒列寫入價＝照輸入價）；寫入量夾在「未命中的輸入」之內
+  const write = Math.min(Math.max(u.written, 0), Math.max(u.inp - u.cached, 0));
+  const fresh = Math.max(u.inp - u.cached - write, 0);
+  const long = price.long_over !== undefined && u.inp > price.long_over; // 長輸入：整個請求加價
+  const [kIn, kOut] = long ? [price.long_in_mult, price.long_out_mult] : [1, 1];
+  return ((fresh * price.input_per_mtok + u.cached * price.cached_per_mtok + write * (price.cache_write_per_mtok ?? price.input_per_mtok)) * kIn
+    + u.out * price.output_per_mtok * kOut) / 1e6;
+}
+
+/** 送上游的輸出上限。 */
+export function llmMaxOutput(caps, value) {
+  const info = caps.llm.model_info[value.model ?? caps.llm.default_model];
+  const fallback = info?.default_output_tokens ?? caps.llm.default_output_tokens;
+  return Math.min(value.max_output_tokens ?? fallback, info?.max_output_tokens ?? caps.llm.max_output_tokens);
+}
+
+/** 單次上限估價（USD）：加押、被取消或逾時照扣共用。輸入＝字數＋圖片張數 × 每張上限，整段以快取寫入價計。 */
 export function estimateLlmUsd(caps, value) {
-  const model = value.model ?? caps.llm.default_model;
-  const price = caps.prices.llm[model];
+  const price = caps.prices.llm[value.model ?? caps.llm.default_model];
   if (!price) return 0;
-  const inChars = llmInputChars(value);
-  const cap = caps.llm.max_output_tokens;
-  const outTok = Math.min(value.max_output_tokens ?? cap, cap);
-  return (inChars * price.input_per_mtok) / 1e6 + (outTok * price.output_per_mtok) / 1e6;
+  const n = llmInputChars(value) + imagesOf(value).length * (price.image_tokens_max ?? 0);
+  return llmCostUsd(price, { inp: n, cached: 0, written: n, out: llmMaxOutput(caps, value) });
+}
+
+/** 對話類 write 每次呼叫前要押的估價；抓網頁 0（不看餘額）。 */
+export function estimateCallUsd(caps, kind, value) {
+  if (kind === 'llm') return estimateLlmUsd(caps, value);
+  if (kind === 'search') return caps.prices.search_per_call;
+  if (kind === 'places') return caps.prices.places_per_call;
+  if (kind === 'ocr') return value.images.length * caps.ocr.page_cap_usd;
+  return 0;
 }
 
 /** 能力呼叫被取消時照扣的上限估價：llm 照公式、ocr 單頁上限，其餘 0。 */

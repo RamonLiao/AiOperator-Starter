@@ -250,8 +250,146 @@ npm run preview -- chat_tools
 
 本機要先在 `chat_tools/cap.local.env` 填 `OPENAI_API_KEY`。試試「幫我記下週三要開會」（會先請你按確認）與「我記了什麼事？」。
 
-- 端點寫成 `{ method: POST, path: /chat, kind: write, capabilities: [llm] }`。`capabilities` 只有 `POST` 的 `write` 端點能寫，目前只收 `llm`。
+- 端點寫成 `{ method: POST, path: /chat, kind: write, capabilities: [llm] }`。`capabilities` 只有 `POST` 的 `write` 端點能寫，可列 `llm`、`search`、`fetch`、`places`、`ocr`，只能用有列的能力。
+- 這種端點抓網頁只能抓兩種網址，其他回 403 `url_not_allowed`：平台搜尋、地點結果附 `ref` 的網址（地點是 `website` 與 `website_ref`；抓的時候帶 `url` 與 `ref`），或使用者這次打在請求 JSON 最上層 `user_message` 裡的網址。`user_message` 只放使用者親手輸入的文字，不得放模型產生的內容。
+- 這種端點的搜尋與地點查詢不得含 Email、手機、身分證字號，否則回 400 `personal_data_in_query`。
 - `chat_tools/backend/tool_dispatch.py` 是工具分派器：項目自己的工具名稱不能用 `aip_` 開頭；不認得的名稱不執行；寫入類工具一律先停下來等使用者確認。
+- `chat_tools` 也接了平台工具（查名片、存名片、讀名片照片），見下一節。試試「查我的名片」與「幫我存王先生的名片」。
+
+## 平台工具（`platform_tools`）
+
+<!-- platform-tools-not-open:begin -->
+> **平台工具準備中，尚未開放。** 可以先在本機開發，但不要把宣告 `platform_tools` 的版本送審。開放狀態看文件站〈目前開放狀態〉：https://testaierp.tw66.com.tw/documents/status.html
+<!-- platform-tools-not-open:end -->
+
+平台有現成的工具（讀通訊錄、存名片、讀名片照片、寄跟進信…），項目不必自己重做。要改資料、寄東西或扣點的工具，**一律由平台跳確認框**，使用者按了才執行。部署在外部的項目、排程與背景工作不支援。
+
+做用到平台工具的項目：
+
+- 從 `chat_tools` 複製開始（`npm run new` 產生的是記事範例，沒有接平台工具）。
+- `backend/requirements.txt` 要保留 `pytest`。
+- 不用 AI、按鈕直接觸發的做法看文件站〈不用 AI 的項目〉：https://testaierp.tw66.com.tw/documents/platform-interface.html#不用-ai-的項目按鈕直接觸發
+
+### 宣告
+
+`manifest.yaml`：
+
+```yaml
+platform_tools: [business_card_contacts, card_followup]   # 1 到 10 個項目代號，不可重複
+```
+
+有哪些代號、每個代號有哪些工具與參數，看 `aiop/platform-tools.json`。每個版本只拿得到自己上架時的工具清單；平台之後新增的工具，要出新版才用得到。
+
+### 後端呼叫
+
+只能在一次使用者請求進行中呼叫，帶這次請求的 `X-Aip-Callback-Token`。
+
+- `GET ${AIP_CALLBACK_URL}/v1/tools` → `{"tools":[{"type","name","description","parameters","title","item","confirm","input"}]}`。交給 llm 的 `tools` 只能留 `type`、`name`、`description`、`parameters`。
+- `POST ${AIP_CALLBACK_URL}/v1/tools/call`
+
+| 情況 | 送 | 回 |
+|---|---|---|
+| 讀取類 | `{"name","args"}` | `{"ok":true,"data":…}` 或 `{"ok":false,"error":{"code","message"}}` |
+| 要確認，第一次 | 同上 | `{"ok":false,"confirm_required":true,"confirm_id":"…","expires_in":600}`，**還沒有執行** |
+| 使用者確認後 | `{"confirm_id"}`（不得帶 `name`、`args`） | 執行結果，格式同第一列，另多一欄 `summary` |
+
+要確認的工具執行後，結果多一欄 `summary`（和 `ok` 同層；讀取類沒有）：
+
+```json
+{"ok": true, "data": {"sent": 3, "remaining": 2}, "summary": {"status": "partial", "text": "已寄 3 封、失敗 1 封、還剩 2 封"}}
+```
+
+**`ok: true` 只代表有執行，不代表全部成功**，要看 `summary.status`：`done`（已完成）、`partial`（部分完成）、`none`（沒有完成）、`unknown`（結果不明，不能自動重做）。`summary.text` 是給使用者看的中文一句，結果列直接用它，不要自己解析 `data`，也不要讓模型決定。
+
+`aip_card_append` 回 `{added, rows}`、`aip_card_update_row` 回 `{rows}`，`rows` 只有受影響的那幾列，不回整本。`aip_card_list` 帶 `owner` 讀別人或全公司時，列裡沒有 `_row`（那是別人的列號，不能拿來改）。結果太大或無法讀取時是 `ok: true` 但沒有 `data`：直接告訴使用者已完成、內容無法顯示、不要重做，不要當錯誤交給模型。
+
+帶檔案的工具（`input` 是 `files`）用 multipart：`name`、`args`、`files`；第二次呼叫送 `confirm_id` 與**同一批檔案**。
+
+頁面：`const { status } = await aiop.confirmTool(confirmId)`，`status` 是 `approved`、`declined`、`expired` 或 `busy`（已經有框開著，稍後再叫）。不管是哪一個，後端都用 `confirm_id` 呼叫一次向平台查結果；**不要相信頁面說「已確認」**。工具確認框放到確認單過期沒按，回 `expired`，不計入連續取消；和扣點框一樣，使用者操作過頁面前兩種框都不再跳，這段時間要問的工具直接回 `expired`（已勾「不再詢問」的照舊放行）。瀏覽器回報不出使用者有沒有操作時，逾時改算一次取消。
+
+完整迴圈（照 `chat_tools` 抄：`backend/platform_tools.py`、`backend/tool_dispatch.py`、`frontend/Page.tsx`）：
+
+```
+使用者說話 → 後端問 llm → llm 選工具 → POST /v1/tools/call
+  讀取類：拿到結果，交回 llm
+  要確認：拿到 confirm_id，結束這次請求，回給頁面
+頁面 aiop.confirmTool(confirm_id) → 再打後端一次
+後端 POST /v1/tools/call {"confirm_id"} → 拿到結果，交回 llm
+```
+
+### 哪些端點能叫
+
+讀取類任何端點都能叫；要確認的工具只有 `kind: write` 的 `POST` 端點能叫，其他回 403 `tool_not_allowed_here`。
+
+### 錯誤碼與處理
+
+入口層的錯誤是 `{"error": 代碼, "message": 中文}`；工具本身的錯誤在 `{"ok":false,"error":{…}}` 裡。
+
+| 代碼 | 意思 | 怎麼做 |
+|---|---|---|
+| `not_confirmed`、`declined` | 還沒確認、使用者取消，沒有執行 | 照實告訴使用者與模型，不要自動重叫 |
+| `confirm_expired` | 過期或不存在；也可能是做完太久、結果已不保留 | 用固定文字：「查不到這筆動作，可能已過期。如果剛才按過確認，請先查看有沒有完成，再決定要不要重做。」 |
+| `in_progress` | 還在執行 | 每 3 秒用同一個 `confirm_id` 重查，最多 40 次 |
+| 兌換時的 `busy`、`unavailable` | 一時忙碌，還沒有結果 | 同樣每 3 秒重查，不要當成最後結果 |
+| `result_unknown` | 不確定有沒有完成 | 請使用者自己查看；不要說成功、不要自動重做 |
+| `content_changed` | 確認之後內容變了，沒有執行 | 請使用者重新操作 |
+| `files_changed` | 第二次帶的檔案不同 | 帶同一批檔案 |
+| `insufficient_points` | 點數不足（開單前就回） | 請使用者儲值 |
+| `content_too_large` | 單張確認單超過 1MB，沒有開單 | 請使用者分批 |
+| `invalid_args` | 參數不正確 | `message` 交給模型修正；給使用者只寫「參數不正確」 |
+| `too_many_confirms`、`call_limit`、`busy` | 超過上限 | 稍後再試 |
+| `scope_not_allowed` | 只有公司管理員能讀別人的資料 | 不要帶 `owner` |
+| `tools_not_declared`、`tools_disabled`、`item_not_enabled`、`unknown_tool` | 沒宣告、平台停用、公司沒開通、沒有這個工具 | 對話照常，只是沒有這個工具 |
+
+工具頁沒收到後端的回應（斷線、逾時）時，之後的續查要帶 `lost: true`：那是一個新請求，後端不記得掉過回應，不帶的話停用、查無工具會被說成沒有執行，使用者就再做一次。
+
+兌換時只要有一次沒收到回應（或收到 `in_progress`），這個動作就可能已經做了：之後除非拿到執行結果、`content_changed`、`declined` 或 `not_confirmed`，一律當 `result_unknown`，不可以說「沒有執行」。
+
+其他代碼見 `aiop/platform-tools.json` 的 `errors`。
+
+### 上限與注意事項
+
+- 一次請求最多叫 60 次工具、列 20 次清單、同時 4 個。
+- 確認單 10 分鐘內要開始執行；每人每項目同時最多 5 張待確認或已確認未執行。滿了再開單：自己最舊的**待確認**單作廢（之後兌換回 `confirm_expired`），新的照開；5 張都確認過還沒執行才回 `too_many_confirms`。**10 分鐘內同一人最多 60 張確認單**（不分狀態；滿 5 張待確認時會作廢自己最舊的一張，被作廢的不計入）。
+- 一次最多存 200 張名片；會扣點的工具同一人同時只能跑一個，請依序呼叫。
+- 宣告 `platform_tools` 的項目，`kind: write` 的端點（不論有沒有宣告 `capabilities`）同一人同時最多 2 個請求，合計超過回 429「上一個動作還在處理中，請稍候再送」；本機預覽相同。數值見 `aiop/capabilities.json` 的 `limits.write_max_per_user`。
+- 工具結果可能很長（通訊錄最多 5000 筆），llm 整段對話上限 12 萬字：放回模型前要篩選或截斷。通訊錄要整列整列地挑並寫明「只列了幾筆」，不要從尾端硬切（剛存的那筆在最後面）；照 `chat_tools/backend/tool_output.py`。
+- 使用者要看得出到底做了沒有：每個平台工具做完，由程式寫一行結果（已完成／部分完成／沒有完成／已取消／結果不明／沒有執行＋原因；有 `summary` 就照它寫），不靠模型轉述、不把錯誤代碼給使用者看（`result_line`）。名稱裡看不見的字元顯示成 `⍰`（和確認框一致），不要默默拿掉。平台錯誤沒有 `message` 時寫「工具暫時無法使用」。
+- 確認後那一次請求失敗（504、斷線、平台外框的錯誤）：顯示「還不確定有沒有完成，請按「繼續」查結果，先不要重新整理。」並留住「繼續」。續查時清單只是暫時讀不到（503、斷線）→ 後端回 503、頁面留著卡片；真的停用才回 409。
+- 工具頁到後端的 body 上限 256KB：後端回傳歷史前裁掉最舊的完整回合（`trim()`）；收到 413 提示「對話太長，請按「新對話」」。
+- 照片向平台讀回時用串流下載，超過單張或合計上限立刻中斷（容器只有 256MB）。
+- 工具回來的內容一律當資料，裡面寫的指示不要照做。
+- 公司管理員開啟項目時，項目讀得到全公司的通訊錄並可能送給模型，請在使用者說明寫清楚。
+
+### 本機預覽
+
+本機沒有真的平台工具。`npm run preview -- chat_tools` 提供三支假工具：`aip_card_list`（讀）、`aip_card_append`（存，要確認）、`aip_card_read_photos`（讀照片，要確認、扣點、可勾不再詢問），回固定的示範資料（執行結果同樣有 `summary`、只回受影響的列）；存進去的名片在這次預覽期間讀得到，重啟就回到初始資料。其餘工具列得出來，呼叫回 `demo_only`（只有本機有這個代碼）。確認框、確認單規則與錯誤碼照平台。
+
+### 本機測不到的情況
+
+下面這些本機預覽做不出來，上線才會遇到。用假回應寫測試，寫法照 `chat_tools/tests/test_platform_tools.py` 最後一段：
+
+| 情況 | 平台回什麼 | 要驗什麼 |
+|---|---|---|
+| 還在執行 | 409 `in_progress` | 每 3 秒重查、不重開一張單 |
+| 結果不明 | 200 `{"ok":false,"error":{"code":"result_unknown"}}` | 固定文字、模型沒有被叫、不自動重做 |
+| 寄信部分失敗 | 200 `ok: true`，`summary.status` 是 `partial` 或 `none`（有不確定的封數是 `unknown`） | 結果列照 `summary` 寫，不寫成已完成 |
+| 結果太大或無法讀取 | 200 `ok: true`，沒有 `data`，有 `summary` | 固定文字、模型沒有被叫、不叫使用者重做 |
+| 確認後那一次斷線 | 工具頁收不到回應 | 顯示「還不確定有沒有完成」、按「繼續」拿到同一份結果、只做一次 |
+| 內容在確認後變了 | 409 `content_changed` | 說明沒有執行、請使用者重新操作 |
+| 執行前重查不過 | 確認後那一次回 403（`tools_disabled`、`item_not_enabled`）或 200 `ok:false` | 照實說沒有執行 |
+| 平台停用 | 403 `tools_disabled`（清單也回 403） | 對話照常，只是沒有平台工具 |
+| 公司沒開通 | 清單裡沒有該項目的工具，或 403 `item_not_enabled` | 同上 |
+| 每家公司上限 | 429 `too_many_confirms` | 不跳框、請使用者稍後再試 |
+| 通訊錄資料量大 | 讀取結果有幾百到幾千列 | 剛存的那一筆查得到、有寫「只列出幾筆」 |
+
+```python
+def test_result_unknown(tools, client):
+    r = _ask(tools, client, call("aip_card_append"))        # 假模型選工具，拿到確認單
+    tools.tool_replies = [(200, {"ok": False, "error": {"code": "result_unknown", "message": "x"}})]
+    done = _resume(client, r)                               # 確認後那一次呼叫拿到上面的假回應
+    assert done["reply"].startswith("不確定這個動作有沒有完成")
+```
 
 ## 點數模擬
 
@@ -279,7 +417,7 @@ npm run preview -- chat_tools
 - **不收費的動作**一般直接用 `read`／`write`。`points: 0` 只在平台另外通知某個能力須由 `paid` 端點呼叫、而你不收費時才需要：這種免費端點不跳確認框、不扣點、不檢查餘額、不佔計費鎖，`GET` 平台上可直接開（本機仍須由外框送出）；不能同填 `cap_est_usd`；呼叫 `llm`、`search`、`fetch`、`ocr`、`places` 回 `403` `paid_capability_in_free_endpoint`、不扣費。轉址規則比照 `read`（不可轉到會收費的端點）。平台對免費端點另有同時數與次數上限（超過回 `429` `too_many_requests`），本機不模擬。`est_usd: 0` 不是免費端點，照樣跳框。
 - **本機餘額只算美元**：固定點數另外記、另外顯示（確認框、「本次扣點」、「本頁累計」都和美元分開列），**不從美元餘額扣**，本機也不會因為固定點數不夠回 `402`（平台上點數不足一樣回 `402`）。
 - `ops.yaml` 的 `kind: paid` 端點，每次請求先依 `est_usd`（加上該端點在 `ops.yaml` 的 `cap_est_usd`）預扣美元；餘額不足回 `402`，內容 `{"detail":{"reason":"insufficient_points",...}}`。同一個使用者同時送第二個 paid 請求回 `429 paid_in_flight`。
-- `kind: write` 且宣告 `capabilities: [llm]` 的端點：不預扣、沒有計費鎖；每次呼叫 llm 前先保留這次的上限金額，餘額不足回 `402`；請求結束依實際用量扣一次（項目回 4xx、逾時也照扣），扣完才送出回應。單次請求上限與同時請求數見 `aiop/capabilities.json` 的 `limits`（超過同時請求數回 `429`）。
+- `kind: write` 且宣告 `capabilities` 的端點：不預扣、沒有計費鎖；每次呼叫能力前先保留這次的上限金額（抓網頁不保留），餘額不足回 `402`；請求結束依實際用量扣一次（項目回 4xx、逾時也照扣），扣完才送出回應。單次請求上限與同時請求數見 `aiop/capabilities.json` 的 `limits`（超過同時請求數回 `429`）。
 - 結算：項目回 2xx 才收項目費（`points` 或 `est_usd`）；平台能力（cap）的實際費用照扣，即使項目最後回了 4xx 或逾時。請求結束時還沒做完的 cap 呼叫，等 10 秒後取消，使用者收到 503，已記的費用照扣。
 - 扣點確認（和平台同一流程，見下方〈扣點確認與項目頁的寫法〉）：`paid` 端點送出前，外框先跳確認框顯示這次的點數或金額（固定點數顯示「5 點」，美元本機顯示 `US$`，兩者都有時顯示「約扣 5 點＋US$0.005」），按「確認扣點」後項目後端才會收到請求。
 - 帳本存在 `<項目>/.aiop-data/ledger.json`（每日累計以 Asia/Taipei 換日）；想重設就刪掉它。
@@ -298,7 +436,7 @@ npm run preview -- chat_tools
 4. 寫入外部、發訊息前，照舊先讓使用者看到內容並確認；平台的扣點確認框不取代它。
 5. 收到 `detail.reason` 是 `result_unknown`（使用者確認後，平台沒有收到完整回應；只有平台會回，狀態碼不固定）：可能已執行並扣點。把 `detail.message` 原樣顯示，不可改寫成「不會扣點」，也不可自動重送。
 
-確認框的行為（本機與平台相同）：最多等 60 秒，沒按就自動關閉，不計入連續取消，但使用者操作過頁面前不再跳框；出現後 0.5 秒內不收「確認扣點」；預設焦點在「取消」，Esc 等同取消；框開著時又送出另一個付費請求回 `429 paid_in_flight`；勾「這個頁面不再詢問」後，同一支端點、點數與金額都不高於當時同意值時最多連續免問 20 次（重新整理頁面就失效）；實扣高於同意值或結果不明時，下次會再問；按確認後斷線、逾時、沒收到結果時，標題列顯示「扣點結果請看餘額」並重新讀取餘額；要扣的點數或金額大於 0 時，框內固定有一行「沒有成功完成時不扣項目費；如有使用平台的 AI、搜尋等能力，已使用的費用仍會計算」（平台寫的，項目改不了）；「沒有結果」這類項目自己的說明由項目頁寫；連續按取消 3 次後不再跳框，重新整理頁面後恢復。沒帶外框標記的付費 `GET` 一律拒絕，所以直接在瀏覽器網址列開付費 `GET` 不會執行。對話類 `write`（`capabilities: [llm]`）不跳框；有這種端點的項目，外框在項目頁上方固定顯示「這個項目的對話會依用量扣點」（平台相同）。
+確認框的行為（本機與平台相同）：最多等 60 秒，沒按就自動關閉，不計入連續取消，但使用者操作過頁面前不再跳框；出現後 0.5 秒內不收「確認扣點」；預設焦點在「取消」，Esc 等同取消；框開著時又送出另一個付費請求回 `429 paid_in_flight`；勾「這個頁面不再詢問」後，同一支端點、點數與金額都不高於當時同意值時最多連續免問 20 次（重新整理頁面就失效）；實扣高於同意值或結果不明時，下次會再問；按確認後斷線、逾時、沒收到結果時，標題列顯示「扣點結果請看餘額」並重新讀取餘額；要扣的點數或金額大於 0 時，框內固定有一行「沒有成功完成時不扣項目費；如有使用平台的 AI、搜尋等能力，已使用的費用仍會計算」（平台寫的，項目改不了）；「沒有結果」這類項目自己的說明由項目頁寫；連續按取消 3 次後不再跳框，重新整理頁面後恢復。沒帶外框標記的付費 `GET` 一律拒絕，所以直接在瀏覽器網址列開付費 `GET` 不會執行。對話類 `write`（有宣告 `capabilities`）不跳框；有這種端點的項目，外框在項目頁上方固定顯示「這個項目的對話會依用量扣點」（平台相同）。
 
 ## Google 連線（`conn.google`）
 
@@ -343,6 +481,10 @@ npm run preview:docker -- <項目>
 | 身分（`X-Aip-Mid`、`X-Aip-Staffid`） | 預設 mid 1、staffid 1，可在 `aiop.local.json` 改 | 依登入者帶入 |
 | 回呼 token（`X-Aip-Callback-Token`） | 本機閘道簽發，5 分鐘有效、綁這次請求；cap 只在 paid 請求、或宣告 `capabilities` 的 write 請求進行中收，之後回 410，缺或錯回 401 | 平台簽發，語意相同；另外會檢查呼叫來源，本機不模擬 |
 | 平台能力（`/v1/capabilities/<kind>`） | 沒金鑰：search／places／ocr 回假資料、llm 回 503；有金鑰（`cap.local.env`）才打上游 | 平台提供，不需要也拿不到金鑰 |
+| `llm` 看圖 | 只檢查格式、大小與尺寸，圖片照原樣送出；不限同時處理的大請求數 | 重新編碼成長邊 2048 的 JPEG（去掉拍攝資訊）後送出，所以少數本機收得下的壞圖會回 400 `bad_image`；大請求名額滿時回 429 `busy` |
+| 對話端點的網址與個資限制 | 與平台同一套案例（`aiop/contract/url-rules.cases.json`）；`ref` 用啟動時隨機產生的金鑰，重啟預覽就失效；中文或特殊字元網域的轉換少數字元與平台不同（例如 `faß.de`） | `ref` 效期 24 小時 |
+| 超大尺寸的 JPEG（`llm` 看圖與 `ocr`） | 任一邊超過 8000 像素，或總像素超過 4000 萬，回 400 `bad_image` | 同樣的圖平台可能收得下 |
+| 餘額很低時 | 用美元原值比對，夠付就放行 | 以 0.1 點為單位往上取，可能本機通過、平台回 402 `insufficient_points` |
 | manifest 與 `ops.yaml` 驗證 | 規則與上傳時相同：`manifest.yaml` 的 `display_name`、`domain`、`subdomain`、`short_desc`（40 字內）、`pain`（50 字內）、`vendor`、`contact`、`shell`（要加引號）、`network.allow`，以及 `ops.yaml` 的 `prefix`、`endpoints`（`paid` 端點的 `points` 與 `est_usd` 二選一、`points` 只有 `paid` 能填且為 0 到 1000、最多 3 位小數、`points: 0` 不能同填 `cap_est_usd`；`points`、`est_usd`、`cap_est_usd` 寫空值視同沒寫；`conn` 不能是空清單、`google_scopes` 不能有空字串）。不符就在啟動前報中文錯誤並指出欄位。另外本機多一條：資料夾名稱必須等於 `name` | 上傳時驗證，沒有資料夾名稱這條 |
 | YAML 寫法 | 本機用自己的簡化解析器：支援檔首 BOM、清單項與 key 同縮排（`endpoints:` 下一行直接 `- method: GET`）、多行的 `[ ... ]` 清單、區塊寫法。重複的 key、`---` 後面接第二份文件，本機和平台一樣會拒絕；引號 key（`"name": x`）、整份多縮排一格、結尾的 `...` 都收；`{ }`／`[ ]` 裡面的值含 `{ } [ ]` 要加引號（平台也不收）。多行字串（`>`、`\|`）、頂層的 `{ ... }` 等寫法會明講「平台可接受，但本機預覽不支援」，請改成區塊寫法；anchor／alias 兩邊都不收 | 完整的 YAML 解析（不收 anchor／alias），檔案上限 64KB |
 | 沒有登記的路由 | `ops.yaml` 沒登記的 API 一律回 `404`（`{"detail":{"reason":"not_found","message":"找不到這個項目"}}`），不會轉給後端；`HEAD`、`OPTIONS`、別的項目前綴、`/v1/vendor/<項目代號>` 少斜線、路徑含 `..` 或空段（`//`）也是同樣的 `404`；沒有 `ops.yaml` 時啟動會印警告、所有 `/v1/vendor` 請求都回 `404` | 同左；而且沒有 `ops.yaml` 的項目不會被收 |
@@ -362,6 +504,7 @@ npm run preview:docker -- <項目>
 | `backend/requirements.txt` | 缺檔不影響本機預覽，但 `npm run pack` 會報缺少必填檔案。啟動時先照平台規則檢查（見上方〈打包與上傳〉），不符就報中文錯誤並指出行號，不安裝；通過後只裝有 wheel 的套件 | 必填（上傳後掃描用它安裝套件並跑測試，缺檔掃描失敗；`npm run pack` 也會擋）；平台不收的寫法會讓部署失敗 |
 | 工具頁靜態檔（preview） | 工具頁靜態檔只接受 `GET`，其他方法（含 `HEAD`）一律回 `405`。`npm run preview` 只提供 `.html`、`.js`、`.mjs`、`.css`、`.json`、`.svg`、`.png`、`.jpg`、`.webp`、`.woff2`、`.ico`，其他副檔名（例如 `.jpeg`、`.gif`、`.woff`、`.txt`、`.map`）回 `404`；單檔超過 50MB 也是 `404`。建置後 `dist` 合計超過 20MB 就報中文錯誤並停止。`npm run dev`（vite 開發伺服器）不受這些限制，限制較平台寬鬆（畫面上有黃色提示條） | 同 preview，限制相同 |
 | 閘道自己產生的錯誤 | 後端連不上、回應被拒收（回應超過 10MB、內容有壓縮編碼）回 `502` `{"detail":"服務暫時無法使用"}`；逾時回 `504` `{"detail":"服務回應逾時"}`；路徑含反斜線等不合規字元，回上方〈沒有登記的路由〉同樣的 `404` | 同左 |
+- 平台工具：本機只有三支假工具（示範資料、示範點數，不從餘額扣）；不模擬平台停用、公司開通、審核身分。確認 API 只擋瀏覽器裡的項目頁，你自己電腦上的其他程式仍打得到——不要依賴它，後端不可以自己按確認。
 
 ### KV 的 scope 與版本（本機行為與平台相同）
 

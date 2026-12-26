@@ -3,7 +3,7 @@
   "title": "POST /chat 回應",
   "description": "成功回 200。失敗回 {\"detail\": \"<中文原因與下一步>\"}。",
   "type": "object",
-  "required": ["history", "reply", "pending"],
+  "required": ["history", "reply", "pending", "confirm", "notes"],
   "additionalProperties": false,
   "properties": {
     "history": { "type": "array", "items": { "type": "object" }, "description": "下一次請求要原樣帶回", "examples": [[]] },
@@ -17,6 +17,19 @@
         "properties": { "call_id": { "type": "string" }, "summary": { "type": "string" } }
       },
       "examples": [[{ "call_id": "call_1", "summary": "新增記事：下週三要開會" }]]
+    },
+    "confirm": {
+      "type": ["object", "null"],
+      "required": ["call_id", "confirm_id"],
+      "properties": { "call_id": { "type": "string" }, "confirm_id": { "type": "string" } },
+      "description": "平台工具在等使用者確認：頁面呼叫 aiop.confirmTool(confirm_id)，結束後用 resume 帶回；null＝沒有",
+      "examples": [null]
+    },
+    "notes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "這次請求裡平台工具做了什麼，一個一行，由程式寫；頁面當純文字顯示",
+      "examples": [["✓ 已完成：存進通訊錄（王小明）。已存 1 張"]]
     }
   }
 }

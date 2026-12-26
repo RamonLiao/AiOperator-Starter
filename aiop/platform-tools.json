@@ -1,0 +1,476 @@
+{
+  "version": 1,
+  "items": {
+    "business_card_contacts": {
+      "title": "名片讀取通訊錄",
+      "tools": [
+        {
+          "name": "aip_card_list",
+          "title": "讀通訊錄",
+          "confirm": false,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "讀出整份名片通訊錄（欄位與每一列）。owner 不帶是自己的；公司管理員可帶員工編號或 all（全公司）。帶 owner 讀別人或全公司時，列裡沒有 _row（帶自己的員工編號等於查自己的，照樣有）。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "owner": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "aip_card_owners",
+          "title": "查有通訊錄的員工",
+          "confirm": false,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "列出公司裡有名片通訊錄的員工。只有公司管理員能用。",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "aip_card_read_photos",
+          "title": "讀名片照片",
+          "confirm": true,
+          "paid": true,
+          "input": "files",
+          "since": "v3.10.0",
+          "description": "辨識使用者上傳的名片照片，回傳每張的姓名、公司、職稱、電話、電子郵件、地址、網站、統編、備註。\n只辨識，不會存進通訊錄；辨識完要接著呼叫 aip_card_append，讓使用者在確認卡上檢查後存進通訊錄。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "file_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "使用者上傳的檔案編號"
+              }
+            },
+            "required": [
+              "file_ids"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "aip_card_append",
+          "title": "存進通訊錄",
+          "confirm": true,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "把名片存進使用者自己的通訊錄，並在「登錄時間」記下時間。\nvalues 的鍵用欄位名稱：姓名、公司、職稱、電話、電子郵件、地址、網站、統編、備註、標籤、分類、拜訪狀態。\n平台會把要存的內容顯示給使用者確認，確認後才存入。\n回應的 rows 只回新增的那幾列，added 是存了幾筆。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "cards": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "values": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "description": "欄位名稱 → 值"
+                    }
+                  },
+                  "required": [
+                    "values"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "cards"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "aip_card_update_row",
+          "title": "改通訊錄的一筆",
+          "confirm": true,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "改使用者自己通訊錄裡的一筆。row_number 只能用查自己的通訊錄（不帶 owner）得到的 _row。values 只帶要改的欄位，沒帶的不會動。\n不能改其他員工的名片。回應的 rows 只回改完的那一列。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "row_number": {
+                "type": "integer"
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "row_number",
+              "values"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "aip_card_export_sheet",
+          "title": "匯出成 Google 試算表",
+          "confirm": true,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "把通訊錄複製成一份新的 Google 試算表，原本的不會變。owner 同 aip_card_list。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "card_followup": {
+      "title": "名片後續跟進系統",
+      "tools": [
+        {
+          "name": "aip_followup_settings",
+          "title": "查跟進排程",
+          "confirm": false,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "查使用者的名片跟進排程（登錄後第幾天寄什麼信）與最近寄出的紀錄。\n平台目前不會到期自動寄信，排程只保存內容，要寄得用 aip_followup_send_now。\nsaved 是 false 代表使用者還沒設定過，schedules 是預設的兩組。",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "aip_followup_save",
+          "title": "儲存跟進排程",
+          "confirm": true,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "儲存跟進排程，會整份取代原本的排程。每組：day（登錄後第幾天，0 是當天）、subject（主旨）、body（內文）、enabled（一律填 false，自動寄出尚未開放）。\n改一組時，其他組也要原樣帶上（先用 aip_followup_settings 查出來）。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "schedules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "既有排程的 id，新排程留空"
+                    },
+                    "day": {
+                      "type": "integer"
+                    },
+                    "subject": {
+                      "type": "string"
+                    },
+                    "body": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "subject",
+                    "body",
+                    "enabled"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "schedules"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "aip_followup_recipients",
+          "title": "查寄件對象",
+          "confirm": false,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "列出通訊錄裡有電子郵件的聯絡人，以及每人已經收過哪幾封跟進信、何時寄的。sent 是已寄過（不會再寄）的排程 id；其中列在 maybe 的是上次寄送中斷、不確定有沒有寄到。",
+          "parameters": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "aip_followup_send_now",
+          "title": "立刻寄跟進信",
+          "confirm": true,
+          "paid": false,
+          "input": "json",
+          "since": "v3.10.0",
+          "description": "用使用者目前選用的 Google 帳號（個人或公司）寄出，平台會請使用者確認。manual 一律帶 true。每一組有主旨和內文的信，都會寄給自己通訊錄裡還沒收過那一封的每個人；一次最多 50 封，沒寄完會回 remaining。unknown 是不確定有沒有寄出的地址；failed 的 reason 是 invalid_email、invalid_message、auth（要重新連結 Google）或 rejected。同一人收過一樣內容的信不會再寄。",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "manual": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "manual"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  },
+  "errors": [
+    {
+      "code": "access_unavailable",
+      "message": "暫時無法確認項目權限"
+    },
+    {
+      "code": "bad_image",
+      "message": "照片無法讀取"
+    },
+    {
+      "code": "body_timeout",
+      "message": "資料傳送逾時，請重試"
+    },
+    {
+      "code": "body_too_large",
+      "message": "檔案總量太大"
+    },
+    {
+      "code": "busy",
+      "message": "工具忙碌中，請稍後再試"
+    },
+    {
+      "code": "call_limit",
+      "message": "這次操作呼叫工具的次數太多"
+    },
+    {
+      "code": "charge_confirm_required",
+      "message": "這個動作需要先確認扣點"
+    },
+    {
+      "code": "charge_unavailable",
+      "message": "暫時無法完成扣點"
+    },
+    {
+      "code": "confirm_expired",
+      "message": "確認單過期或不存在，請重新操作"
+    },
+    {
+      "code": "connection_contact",
+      "message": "連線資料異常，請聯絡管理者"
+    },
+    {
+      "code": "connection_relink",
+      "message": "連線資料需要重新連結"
+    },
+    {
+      "code": "connection_retry",
+      "message": "連線暫時無法使用"
+    },
+    {
+      "code": "connection_unavailable",
+      "message": "暫時無法讀取連線設定"
+    },
+    {
+      "code": "content_changed",
+      "message": "內容在確認之後有變動，沒有執行，請重新操作"
+    },
+    {
+      "code": "content_too_large",
+      "message": "內容太多，請分批"
+    },
+    {
+      "code": "declined",
+      "message": "使用者取消了"
+    },
+    {
+      "code": "decode_blocked",
+      "message": "無法處理的照片太多次，暫時停止讀取"
+    },
+    {
+      "code": "decode_busy",
+      "message": "目前處理的照片較多，請稍後再試"
+    },
+    {
+      "code": "files_changed",
+      "message": "帶的檔案跟開單時不同，沒有執行"
+    },
+    {
+      "code": "forbidden",
+      "message": "沒有權限"
+    },
+    {
+      "code": "forbidden_request",
+      "message": "請從工具頁操作"
+    },
+    {
+      "code": "forbidden_source",
+      "message": "只接受項目後端呼叫"
+    },
+    {
+      "code": "google_auth_required",
+      "message": "需要連結或重新連結 Google"
+    },
+    {
+      "code": "in_progress",
+      "message": "正在執行中，請稍後再用同一個編號查詢"
+    },
+    {
+      "code": "insufficient_points",
+      "message": "點數不足"
+    },
+    {
+      "code": "invalid_args",
+      "message": "參數不正確"
+    },
+    {
+      "code": "invalid_body",
+      "message": "請求格式不正確"
+    },
+    {
+      "code": "invalid_token",
+      "message": "識別證無效或過期"
+    },
+    {
+      "code": "item_not_enabled",
+      "message": "公司沒有開通這個工具所屬的項目"
+    },
+    {
+      "code": "length_required",
+      "message": "需要 Content-Length"
+    },
+    {
+      "code": "not_confirmed",
+      "message": "使用者還沒確認"
+    },
+    {
+      "code": "not_found",
+      "message": "找不到資料"
+    },
+    {
+      "code": "nothing_to_do",
+      "message": "沒有需要做的事"
+    },
+    {
+      "code": "paid_in_flight",
+      "message": "同一帳號已有計費工作進行中"
+    },
+    {
+      "code": "payload_too_large",
+      "message": "上傳的資料太大"
+    },
+    {
+      "code": "pitem_unavailable",
+      "message": "暫時無法確認工具的項目設定"
+    },
+    {
+      "code": "pricing_missing",
+      "message": "暫時無法計算這次的用量"
+    },
+    {
+      "code": "request_closed",
+      "message": "這次操作已經結束，請重新操作"
+    },
+    {
+      "code": "result_too_large",
+      "message": "內容太長，完整結果沒有保留"
+    },
+    {
+      "code": "result_unknown",
+      "message": "不確定有沒有完成，請先自行查看結果"
+    },
+    {
+      "code": "result_unreadable",
+      "message": "結果內容無法讀取，完整結果沒有保留"
+    },
+    {
+      "code": "review_not_supported",
+      "message": "審核身分不執行平台工具"
+    },
+    {
+      "code": "scope_not_allowed",
+      "message": "只有公司管理員能讀取其他人的資料"
+    },
+    {
+      "code": "send_log_unavailable",
+      "message": "寄送紀錄暫時無法讀寫"
+    },
+    {
+      "code": "timeout",
+      "message": "工具執行超過時間限制"
+    },
+    {
+      "code": "too_many_confirms",
+      "message": "待確認的動作太多，請稍後再試"
+    },
+    {
+      "code": "too_many_requests",
+      "message": "操作太頻繁，請稍候再試"
+    },
+    {
+      "code": "too_many_rows",
+      "message": "筆數超過一次的上限"
+    },
+    {
+      "code": "tool_failed",
+      "message": "工具沒有完成"
+    },
+    {
+      "code": "tool_not_allowed_here",
+      "message": "只有寫入類的 POST 端點能使用需要確認的工具"
+    },
+    {
+      "code": "tools_disabled",
+      "message": "平台工具目前停用中"
+    },
+    {
+      "code": "tools_not_declared",
+      "message": "這個項目沒有宣告使用平台工具"
+    },
+    {
+      "code": "unavailable",
+      "message": "暫時無法確認項目權限，請稍後再試"
+    },
+    {
+      "code": "unknown_tool",
+      "message": "沒有這個工具，或還沒開通"
+    },
+    {
+      "code": "uploads_busy",
+      "message": "目前上傳量較大，請稍後再試"
+    }
+  ]
+}
