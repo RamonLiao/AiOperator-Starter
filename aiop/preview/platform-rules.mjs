@@ -127,8 +127,8 @@ export const MAGICS = [
   ['Java class／Mach-O fat', [0xca, 0xfe, 0xba, 0xbe]],
   ['WebAssembly', [0x00, 0x61, 0x73, 0x6d]],
 ];
-// 這些副檔名不當文字掃（圖檔等允許）；其餘檔案要 ≤1MB 且不含 NUL 才掃得了
-export const SKIP_TEXT_EXT = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|woff2?|ttf|otf|exe|dll|so|dylib|pyc|pyo|class|o|a|bin|jar|wasm|whl|egg|node)$/i;
+// 這些副檔名不當文字掃（圖檔、Office 文件、音訊等允許）；其餘檔案要 ≤1MB 且不含 NUL 才掃得了
+export const SKIP_TEXT_EXT = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|woff2?|ttf|otf|exe|dll|so|dylib|pyc|pyo|class|o|a|bin|jar|wasm|whl|egg|node|docx|xlsx|pptx|mp3|wav|m4a|ogg|avif)$/i;
 export const MAX_TEXT_BYTES = 1024 * 1024;
 
 // 回傳中文問題清單（每項含檔名）。files：[{ rel, abs, size }]

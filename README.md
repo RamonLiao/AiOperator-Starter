@@ -210,7 +210,7 @@ npm run pack -- <項目>
 - **必填**：`manifest.yaml`、`SKILL.md`、`ops.yaml`、`schemas/request.json`、`schemas/response.json`、`backend/router.py`、`frontend/Page.tsx`、`frontend/api.ts`、`frontend/package.json`、`frontend/package-lock.json`、`docs/使用者說明.md`，以及 `tests/`、`docs/screenshots/` 底下至少各一個檔案。`version` 不是 `1.0.0` 時，還要有 `CHANGELOG.md`。`backend/requirements.txt` 也是必填：平台上傳後會用它安裝套件並跑測試，缺檔上架掃描就失敗（沒有第三方套件就放一個空檔或只有英文註解的檔；平台不收非 ASCII 字元，連註解也不行）。
 - **`frontend/package.json` 必須列出**（`dependencies` 或 `devDependencies` 任一處）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`tailwindcss`、`@tailwindcss/vite`。
 - **不能放**：`.env*`（變數名稱請寫在 `env.example`）、`.pem`、符號連結、最上層的 `data/` 資料夾、編譯過的二進位檔（`.exe`、`.so`、`.pyc`、`.whl`、`.wasm` 等副檔名，或檔案開頭是 ELF、Windows 執行檔、Mach-O、Java class、WebAssembly 的檔案）、`.npmrc`、`yarn.lock`、`npm-shrinkwrap.json` 等會改變套件來源的設定檔、檔名含反斜線或以 `C:` 這類磁碟代號開頭的檔案。
-- **平台要能掃描每個檔案**：除了圖檔、字型、壓縮檔等（`.png`、`.jpg`、`.gif`、`.webp`、`.ico`、`.pdf`、`.zip`、`.gz`、`.woff`、`.woff2`、`.ttf`、`.otf` 這類副檔名）以外，單一檔案不能超過 1MB，內容也不能含 NUL 字元（例如 `.coverage`、資料庫檔），否則打包會報錯並指出檔名。
+- **平台要能掃描每個檔案**：除了圖檔、字型、壓縮檔、Office 文件、音訊等（`.png`、`.jpg`、`.gif`、`.webp`、`.ico`、`.pdf`、`.zip`、`.gz`、`.woff`、`.woff2`、`.ttf`、`.otf`、`.avif`、`.docx`、`.xlsx`、`.pptx`、`.mp3`、`.wav`、`.m4a`、`.ogg` 這類副檔名）以外，單一檔案不能超過 1MB，內容也不能含 NUL 字元（例如 `.coverage`、資料庫檔），否則打包會報錯並指出檔名。
 - **套件來源只能走官方 registry**：`frontend/package-lock.json` 每個套件的 `resolved` 都要以 `https://registry.npmjs.org/` 開頭；`frontend/package.json` 的相依不能寫 git、file、http 規格或 `user/repo` 簡寫。
 - **`.key` 檔**：平台不會因為副檔名擋下它，所以打包只警告；但內容如果含 `-----BEGIN … PRIVATE KEY-----`，平台的金鑰掃描仍會判失敗。
 - **`manifest.yaml`、`ops.yaml`**：照上架時的欄位規則檢查（與 `npm run preview` 啟動時相同）。
